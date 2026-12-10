@@ -1,0 +1,94 @@
+"""Log in and out of MEGA accounts through MEGAcmd.
+
+MEGAclient.exe is called directly with an argument list and no shell. The mega-*.bat
+wrappers go through cmd.exe, which rewrites passwords containing ^ & % ! < > | or quotes.
+"""
+
+import contextlib
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+LOGIN_TIMEOUT = 120  # seconds; MEGAcmd loads the whole file tree on login
+MESSAGE_LIMIT = 200
+
+# MEGA SDK error codes (negative). Windows may report them as unsigned 32-bit values.
+API_EAGAIN, API_ERATELIMIT, API_ETOOMANY = -3, -4, -6
+API_ENOENT, API_EBLOCKED = -9, -16
+
+BAD_PASSWORD_WORDS = ("incorrect password", "invalid email", "wrong password", "incorrect email")
+BLOCKED_WORDS = ("blocked", "suspended", "terminated")
+NETWORK_WORDS = ("eagain", "too many", "rate limit", "timeout", "timed out", "network", "connect")
+
+
+class MegaCmdMissing(Exception):
+    pass
+
+
+@dataclass
+class LoginResult:
+    status: str  # "ok", "bad_password", "blocked", "network" or "other"
+    message: str = ""
+
+
+def default_exe() -> Path:
+    base = os.environ.get("LOCALAPPDATA", "")
+    return Path(base) / "MEGAcmd" / "MEGAclient.exe"
+
+
+def classify(returncode: int, output: str) -> str:
+    if returncode > 2**31:
+        returncode -= 2**32
+    if returncode == 0:
+        return "ok"
+    text = output.lower()
+    if returncode == API_EBLOCKED or any(w in text for w in BLOCKED_WORDS):
+        return "blocked"
+    if returncode == API_ENOENT or any(w in text for w in BAD_PASSWORD_WORDS):
+        return "bad_password"
+    if returncode in (API_EAGAIN, API_ERATELIMIT, API_ETOOMANY) or any(
+        w in text for w in NETWORK_WORDS
+    ):
+        return "network"
+    return "other"
+
+
+def clean_message(output: str, password: str) -> str:
+    """Short, single-line message that never contains the password."""
+    text = " ".join(output.split())
+    if password:
+        text = text.replace(password, "***")
+    return text[:MESSAGE_LIMIT]
+
+
+class MegaCmd:
+    def __init__(self, exe: Path | None = None):
+        self.exe = exe or default_exe()
+
+    def login(self, email: str, password: str) -> LoginResult:
+        try:
+            done = self._run("login", email, password)
+        except subprocess.TimeoutExpired:
+            # Never use str(exc) here: it contains the full command line, password included.
+            return LoginResult("network", f"pas de réponse après {LOGIN_TIMEOUT} s")
+        output = done.stdout + done.stderr
+        return LoginResult(classify(done.returncode, output), clean_message(output, password))
+
+    def logout(self) -> None:
+        # On timeout, the next login reports the stuck session on its own.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self._run("logout")
+
+    def _run(self, *args: str) -> subprocess.CompletedProcess[str]:
+        if not self.exe.exists():
+            raise MegaCmdMissing(f"MEGAcmd introuvable : {self.exe}")
+        return subprocess.run(
+            [str(self.exe), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=LOGIN_TIMEOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
