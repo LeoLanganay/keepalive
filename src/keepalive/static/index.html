@@ -6,16 +6,23 @@
 <title>keepalive</title>
 <style>
   :root {
-    --paper: #f4f1ea;
+    --paper: #f3efe6;
     --card: #fffdf8;
-    --ink: #1f2421;
-    --muted: #5d625e;
-    --line: #d9d3c5;
-    --accent: #1d5c47;
+    --ink: #1b211d;
+    --muted: #565a52;
+    --line: #d3ccba;
+    --line-strong: #8a8372;
+    --accent: #17503c;
     --accent-ink: #ffffff;
-    --ok: #1d5c47;
-    --warn: #8a5a00;
-    --bad: #a3261b;
+    --ok: #17503c;
+    --warn: #7a4f00;
+    --bad: #9c2217;
+    --tint-ok: #e1eee6;
+    --tint-warn: #f7ebcb;
+    --tint-bad: #f8e0dc;
+    --tint-none: #ebe7dc;
+    --focus: #b85c00;
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
     --radius: 6px;
   }
   * { box-sizing: border-box; }
@@ -23,69 +30,139 @@
     margin: 0;
     background: var(--paper);
     color: var(--ink);
-    font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+    font: 18px/1.5 "Segoe UI", "Segoe UI Variable Text", system-ui, sans-serif;
   }
-  main { max-width: 980px; margin: 0 auto; padding: 24px 20px 64px; }
-  h1 { font-size: 22px; margin: 0; letter-spacing: 0.02em; }
-  h2 { font-size: 18px; margin: 0 0 12px; }
-  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
-           border-bottom: 2px solid var(--ink); padding-bottom: 12px; margin-bottom: 24px; }
+  main { max-width: 1000px; margin: 0 auto; padding: var(--s5) var(--s4) var(--s7); }
+  h1 { font-size: 26px; margin: 0; letter-spacing: 0.01em; display: flex; align-items: center; gap: var(--s3); }
+  h1::before { content: ""; width: 14px; height: 14px; background: var(--accent); border-radius: 50%; }
+  h2 { font-size: 24px; line-height: 1.25; margin: 0 0 var(--s3); }
+  p { margin: var(--s2) 0; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: var(--s4);
+           border-bottom: 3px solid var(--ink); padding-bottom: var(--s3); margin-bottom: var(--s5); }
   section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-            padding: 20px; margin-bottom: 20px; }
-  label { display: block; font-weight: 600; margin: 12px 0 4px; }
-  input[type=text], input[type=email], input[type=password], input[type=number], textarea {
-    width: 100%; padding: 10px 12px; font: inherit; color: inherit;
-    border: 1px solid #b9b2a2; border-radius: var(--radius); background: #fff;
+            padding: var(--s5); margin-bottom: var(--s5); }
+  label { display: block; font-weight: 600; margin: var(--s4) 0 var(--s1); }
+  label.check { display: flex; align-items: center; gap: var(--s3); font-weight: 400; margin: var(--s4) 0; }
+  input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--accent); flex: none; }
+  input[type=text], input[type=email], input[type=password], input[type=number], textarea, select {
+    width: 100%; min-height: 48px; padding: var(--s3); font: inherit; color: inherit;
+    border: 2px solid var(--line-strong); border-radius: var(--radius); background: #fff;
   }
-  input[type=number] { width: 110px; }
-  textarea { min-height: 140px; font-family: Consolas, monospace; font-size: 14px; }
+  input[type=file] { font: inherit; max-width: 100%; }
+  input[type=file]::file-selector-button {
+    font: inherit; font-weight: 600; min-height: 44px; padding: var(--s2) var(--s4); margin-right: var(--s3);
+    border: 2px solid var(--ink); border-radius: var(--radius); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  input[type=number] { width: 120px; }
+  select { width: auto; }
+  textarea { min-height: 160px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 16px; }
   input:focus-visible, textarea:focus-visible, button:focus-visible, select:focus-visible {
-    outline: 3px solid #e0a526; outline-offset: 1px;
+    outline: 4px solid var(--focus); outline-offset: 2px;
   }
+  input[type=file]:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
   button {
-    font: inherit; font-weight: 600; cursor: pointer; padding: 10px 18px;
-    border-radius: var(--radius); border: 1px solid var(--ink); background: #fff; color: var(--ink);
+    font: inherit; font-weight: 600; cursor: pointer; min-height: 48px; padding: var(--s2) var(--s5);
+    border-radius: var(--radius); border: 2px solid var(--ink); background: #fff; color: var(--ink);
   }
+  button:hover:not(:disabled) { background: var(--tint-none); }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.primary:hover:not(:disabled) { background: #0f3d2d; }
   button.danger { border-color: var(--bad); color: var(--bad); }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
-  .hint { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+  button.danger:hover:not(:disabled) { background: var(--tint-bad); }
+  button:disabled { opacity: 1; cursor: not-allowed; background: var(--tint-none); border-color: var(--line); color: #6b6f66; }
+  .row { display: flex; gap: var(--s3); flex-wrap: wrap; align-items: center; }
+  .hint { color: var(--muted); font-size: 16px; margin: var(--s1) 0 0; }
   .error { color: var(--bad); font-weight: 600; }
   .success { color: var(--ok); font-weight: 600; }
+  [role=alert]:empty { margin: 0; }
   .hidden { display: none !important; }
+  code { font-family: Consolas, "Cascadia Mono", monospace; background: var(--tint-none); padding: 1px 6px; border-radius: 4px; }
 
-  .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0;
-             border: 1px solid var(--line); border-radius: var(--radius); background: var(--card);
-             margin-bottom: 20px; }
-  .summary div { padding: 16px 20px; border-right: 1px solid var(--line); }
+  .summary { display: grid; grid-template-columns: repeat(3, 1fr);
+             border-bottom: 1px solid var(--line-strong);
+             margin-bottom: var(--s5); }
+  .summary div { padding: var(--s4) var(--s4) var(--s3); border-right: 1px solid var(--line); }
   .summary div:last-child { border-right: 0; }
-  .summary strong { display: block; font-size: 34px; line-height: 1.1;
+  .summary strong { display: block; font-size: 52px; line-height: 1.05; font-weight: 700;
                     font-variant-numeric: tabular-nums; }
-  .summary span { color: var(--muted); }
+  .summary span { color: var(--muted); font-size: 17px; }
+  .summary .due strong { color: var(--warn); }
+  .summary .alert strong { color: var(--bad); }
 
-  .count { font-size: 44px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
-  .count small { font-size: 22px; color: var(--muted); font-weight: 600; }
-  .bar { height: 14px; background: #e7e1d3; border-radius: 7px; overflow: hidden; margin: 14px 0; }
+  #tour { border-left: 8px solid var(--accent); }
+  #tour-running.is-paused .bar > div { background: var(--warn); }
+  #tour:has(#tour-running.is-paused:not(.hidden)) { border-left-color: var(--warn); }
+  .count { word-spacing: -0.1em; font-size: 76px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .count small { font-size: 32px; color: var(--muted); font-weight: 600; }
+  .bar { height: 20px; background: var(--tint-none); border: 1px solid var(--line-strong);
+         border-radius: 10px; overflow: hidden; margin: var(--s4) 0; }
   .bar div { height: 100%; width: 0; background: var(--accent); transition: width 0.4s; }
+  #t-current { font-size: 20px; font-weight: 600; margin: var(--s2) 0; overflow-wrap: anywhere; }
+  #t-counts { margin: var(--s2) 0 var(--s4); }
+  #tour-running .row { margin-bottom: var(--s3); }
+  #tour-last { margin: 0 0 var(--s4); }
 
-  nav { display: flex; gap: 4px; margin-bottom: -1px; }
-  nav button { border-radius: var(--radius) var(--radius) 0 0; border-color: var(--line);
-               background: transparent; font-weight: 500; }
-  nav button[aria-selected=true] { background: var(--card); border-bottom-color: var(--card);
-                                   font-weight: 700; }
+  nav { display: flex; gap: var(--s1); margin-bottom: -1px; position: relative; }
+  nav button { flex: 1 1 0; border-radius: var(--radius) var(--radius) 0 0; border: 1px solid var(--line);
+               border-bottom: 0; background: transparent; font-weight: 500; padding: var(--s2) var(--s2); color: var(--muted); }
+  nav button[aria-selected=true] { background: var(--card); color: var(--ink); font-weight: 700;
+                                   border-color: var(--line-strong); border-top: 5px solid var(--accent);
+                                   padding-top: 4px; min-height: 52px; }
+  nav button:focus-visible { z-index: 1; }
 
-  table { width: 100%; border-collapse: collapse; font-size: 15px; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line);
-           vertical-align: top; }
-  th { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-  td.email { word-break: break-all; }
-  td.small { color: var(--muted); font-size: 13px; }
-  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 13px;
+  .tools { display: flex; gap: var(--s3); flex-wrap: wrap; }
+  .tools input { flex: 1; min-width: 220px; }
+  .tools select { min-width: 180px; }
+  table { width: 100%; border-collapse: collapse; font-size: 17px; margin-top: var(--s2); }
+  th, td { text-align: left; padding: var(--s3) var(--s3); border-bottom: 1px solid var(--line);
+           vertical-align: middle; }
+  th { font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);
+       border-bottom: 2px solid var(--ink); }
+  td.email { overflow-wrap: anywhere; font-weight: 600; min-width: 280px; }
+  .small { color: var(--muted); font-size: 15px; margin-top: var(--s1); }
+  td button { min-height: 44px; padding: var(--s1) var(--s4); }
+  .empty { text-align: center; color: var(--muted); padding: var(--s6) var(--s4); }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 15px;
            font-weight: 600; border: 1px solid currentColor; white-space: nowrap; }
-  .s-ok { color: var(--ok); } .s-due { color: var(--warn); } .s-bad { color: var(--bad); }
-  .s-none { color: var(--muted); }
-  .lock { max-width: 440px; margin: 10vh auto 0; }
+  .badge::before { margin-right: 6px; font-weight: 700; }
+  .s-ok { color: var(--ok); background: var(--tint-ok); } .s-ok::before { content: "\2713"; }
+  .s-due { color: var(--warn); background: var(--tint-warn); } .s-due::before { content: "!"; }
+  .s-bad { color: var(--bad); background: var(--tint-bad); } .s-bad::before { content: "\2715"; }
+  .s-none { color: var(--muted); background: var(--tint-none); } .s-none::before { content: "\25CB"; }
+  #preview-out { margin-top: var(--s3); }
+  #preview-out p { margin: var(--s1) 0; }
+  .lock { max-width: 480px; margin: 6vh auto 0; border-top: 6px solid var(--accent); }
+  .lock button[type=submit] { width: 100%; margin-top: var(--s3); }
+  .lock h2 { font-size: 28px; }
+
+  @media (max-width: 640px) {
+    body { font-size: 18px; }
+    main { padding: var(--s4) var(--s3) var(--s6); }
+    section { padding: var(--s4); }
+    h1 { font-size: 24px; }
+    .summary strong { font-size: 44px; }
+    .summary div { padding: var(--s3) var(--s2); }
+    .summary span { font-size: 16px; }
+    .count { font-size: 64px; }
+    #tour-idle .row > button, #add-submit, #commit, #preview, #settings-form button[type=submit] { width: 100%; }
+    #tour-running .row > button { flex: 1 1 140px; }
+    nav button { font-size: 16px; padding-left: 2px; padding-right: 2px; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    table, tbody { display: block; }
+    tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s3);
+         padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+    td { display: block; border: 0; padding: 0; }
+    td.email { min-width: 0; }
+    td.email, td.empty { grid-column: 1 / -1; }
+    td.last { grid-column: 1; color: var(--muted); font-size: 16px; }
+    td.last::before { content: "Dernière connexion : "; }
+    td.state { grid-column: 1; min-width: 0; }
+    td.state .badge { white-space: normal; }
+    td.actions { grid-column: 2; grid-row: 2 / span 2; align-self: center; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
 </style>
 </head>
 <body>
@@ -120,8 +197,8 @@
   <div id="app" class="hidden">
     <div class="summary" aria-live="polite">
       <div><strong id="n-total">0</strong><span>comptes</span></div>
-      <div><strong id="n-due">0</strong><span>à connecter</span></div>
-      <div><strong id="n-failed">0</strong><span>en échec</span></div>
+      <div class="due"><strong id="n-due">0</strong><span>à connecter</span></div>
+      <div id="box-failed"><strong id="n-failed">0</strong><span>en échec</span></div>
     </div>
 
     <section id="tour" aria-labelledby="tour-title">
@@ -148,7 +225,7 @@
       </div>
     </section>
 
-    <nav role="tablist">
+    <nav role="tablist" aria-label="Sections">
       <button role="tab" aria-selected="true" data-tab="accounts" type="button">Comptes</button>
       <button role="tab" aria-selected="false" data-tab="add" type="button">Ajouter</button>
       <button role="tab" aria-selected="false" data-tab="import" type="button">Importer</button>
@@ -156,10 +233,9 @@
     </nav>
 
     <section id="tab-accounts" role="tabpanel">
-      <div class="row">
-        <input id="search" type="text" placeholder="Rechercher une adresse" aria-label="Rechercher"
-               style="flex: 1; min-width: 200px">
-        <select id="filter" aria-label="Filtrer" style="padding: 10px; font: inherit">
+      <div class="tools">
+        <input id="search" type="text" placeholder="Rechercher une adresse" aria-label="Rechercher une adresse">
+        <select id="filter" aria-label="Afficher les comptes">
           <option value="all">Tous</option>
           <option value="due">À connecter</option>
           <option value="failed">En échec</option>
@@ -179,10 +255,10 @@
         <input id="add-email" type="email" autocomplete="off" required>
         <label for="add-password">Mot de passe</label>
         <div class="row">
-          <input id="add-password" type="password" autocomplete="off" required style="flex: 1">
+          <input id="add-password" type="password" autocomplete="off" required style="flex: 1; min-width: 160px">
           <button id="add-show" type="button">Afficher</button>
         </div>
-        <label class="row" style="font-weight: 400">
+        <label class="check">
           <input id="add-test" type="checkbox" checked> Tester la connexion avant d'enregistrer
         </label>
         <p id="add-msg" role="alert"></p>
@@ -198,7 +274,7 @@
       <input id="import-file" type="file" accept=".txt,.csv,text/plain">
       <label for="import-text">Ou coller la liste</label>
       <textarea id="import-text" spellcheck="false"></textarea>
-      <div class="row" style="margin-top: 12px">
+      <div class="row" style="margin-top: var(--s4)">
         <button id="preview" type="button">Vérifier</button>
         <button id="commit" class="primary hidden" type="button">Importer</button>
       </div>
@@ -334,6 +410,7 @@ async function loadAccounts() {
   $("pause-max").value = data.settings.pause_max;
   const due = accounts.filter((a) => a.due).length;
   const failed = accounts.filter(isFailed).length;
+  $("box-failed").classList.toggle("alert", failed > 0);
   $("n-total").textContent = accounts.length;
   $("n-due").textContent = due;
   $("n-failed").textContent = failed;
@@ -354,7 +431,19 @@ function renderRows() {
     (filter === "all" || (filter === "due" && a.due) || (filter === "failed" && isFailed(a))));
   $("list-count").textContent = `${shown.length} compte${shown.length > 1 ? "s" : ""} affiché${shown.length > 1 ? "s" : ""}`;
   const tbody = $("rows");
-  tbody.replaceChildren(...shown.map(accountRow));
+  tbody.replaceChildren(...(shown.length ? shown.map(accountRow) : [emptyRow()]));
+}
+
+function emptyRow() {
+  const tr = document.createElement("tr");
+  const td = document.createElement("td");
+  td.colSpan = 4;
+  td.className = "empty";
+  td.textContent = accounts.length === 0
+    ? "Aucun compte pour le moment. Utilisez l'onglet Importer ou Ajouter."
+    : "Aucun compte ne correspond à la recherche.";
+  tr.append(td);
+  return tr;
 }
 
 function accountRow(account) {
@@ -364,9 +453,11 @@ function accountRow(account) {
   email.textContent = account.email;
 
   const last = document.createElement("td");
+  last.className = "last";
   last.textContent = account.last_ok ? daysAgo(account.last_ok) : "jamais";
 
   const state = document.createElement("td");
+  state.className = "state";
   const badge = document.createElement("span");
   let [label, cls] = STATUS[account.last_status] || ["Pas encore testé", "s-none"];
   if (account.last_status === "ok" && account.due) [label, cls] = ["À reconnecter", "s-due"];
@@ -381,6 +472,7 @@ function accountRow(account) {
   }
 
   const actions = document.createElement("td");
+  actions.className = "actions";
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "danger";
@@ -511,10 +603,11 @@ async function refreshTour() {
     $("t-bar").style.width = `${percent}%`;
     $("t-bar-wrap").setAttribute("aria-valuenow", percent);
     $("t-current").textContent = t.state === "paused"
-      ? "En pause."
+      ? "En pause. Appuyez sur Reprendre pour continuer."
       : t.current ? `Connexion à ${t.current}${remaining(t)}` : "Démarrage...";
     $("t-counts").textContent = Object.entries(t.counts)
       .map(([status, n]) => `${(STATUS[status] || [status])[0]} : ${n}`).join(" · ");
+    $("tour-running").classList.toggle("is-paused", t.state === "paused");
     show("pause", t.state === "running");
     show("resume", t.state === "paused");
     if (!polling) polling = setInterval(refreshTour, 1000);
