@@ -24,11 +24,17 @@ jobs:
       - name: Test on Windows
         run: uv run pytest
 
+      # On Python 3.15, cryptography ships an abi3t wheel whose _rust.pyd links to
+      # python3t.dll. PyInstaller 6.22 only bundles python3.dll, so add it by hand.
       - name: Build the executable
-        run: >
-          uv run pyinstaller --onefile --clean --noconfirm --name keepalive
-          --add-data "src/keepalive/static;keepalive/static"
-          src/keepalive/__main__.py
+        shell: pwsh
+        run: |
+          $dll = uv run python -c "import os, sys; print(os.path.join(sys.base_prefix, 'python3t.dll'))"
+          if (-not (Test-Path $dll)) { throw "python3t.dll not found at $dll" }
+          uv run pyinstaller --onefile --clean --noconfirm --name keepalive `
+            --add-data "src/keepalive/static;keepalive/static" `
+            --add-binary "$dll;." `
+            src/keepalive/__main__.py
 
       - name: Smoke test the executable
         shell: pwsh
