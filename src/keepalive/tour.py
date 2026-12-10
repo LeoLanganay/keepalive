@@ -22,7 +22,7 @@ class AlreadyRunning(Exception):
 
 @dataclass
 class Progress:
-    state: str = "idle"  # idle, running, paused, finished
+    state: str = "idle"  # idle, running, paused, stopping, finished
     done: int = 0
     total: int = 0
     current: str | None = None
@@ -57,7 +57,7 @@ class Tour:
 
     @property
     def running(self) -> bool:
-        return self.progress.state in ("running", "paused")
+        return self.progress.state in ("running", "paused", "stopping")
 
     def select(self, retry_failed: bool = False) -> list[Account]:
         if retry_failed:
@@ -89,6 +89,10 @@ class Tour:
                 self.progress.state = "running"
 
     def stop(self) -> None:
+        with self.lock:
+            # Shown at once: the login in progress may still take up to two minutes.
+            if self.progress.state in ("running", "paused"):
+                self.progress.state = "stopping"
         self._stop.set()
 
     def snapshot(self) -> dict:

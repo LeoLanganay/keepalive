@@ -593,7 +593,7 @@ let wasRunning = false;
 
 async function refreshTour() {
   const t = await api("GET", "/api/tour");
-  const running = t.state === "running" || t.state === "paused";
+  const running = ["running", "paused", "stopping"].includes(t.state);
   show("tour-idle", !running);
   show("tour-running", running);
   if (running) {
@@ -602,14 +602,17 @@ async function refreshTour() {
     $("t-total").textContent = t.total;
     $("t-bar").style.width = `${percent}%`;
     $("t-bar-wrap").setAttribute("aria-valuenow", percent);
-    $("t-current").textContent = t.state === "paused"
-      ? "En pause. Appuyez sur Reprendre pour continuer."
-      : t.current ? `Connexion à ${t.current}${remaining(t)}` : "Démarrage...";
+    $("t-current").textContent = t.state === "stopping"
+      ? "Arrêt demandé : la tournée s'arrête après le compte en cours."
+      : t.state === "paused"
+        ? "En pause. Appuyez sur Reprendre pour continuer."
+        : t.current ? `Connexion à ${t.current}${remaining(t)}` : "Démarrage...";
     $("t-counts").textContent = Object.entries(t.counts)
       .map(([status, n]) => `${(STATUS[status] || [status])[0]} : ${n}`).join(" · ");
     $("tour-running").classList.toggle("is-paused", t.state === "paused");
     show("pause", t.state === "running");
     show("resume", t.state === "paused");
+    $("stop").disabled = t.state === "stopping";
     if (!polling) polling = setInterval(refreshTour, 1000);
   } else {
     clearInterval(polling);

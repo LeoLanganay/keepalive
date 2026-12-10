@@ -165,3 +165,27 @@ def test_background_start_pause_resume(vault):
 
     assert tour.snapshot()["state"] == "finished"
     assert tour.snapshot()["done"] == 3
+
+
+def test_stop_is_visible_while_the_current_login_finishes(vault):
+    vault.accounts = [Account(f"a{i}@x.com", "pw") for i in range(3)]
+    in_login = threading.Event()
+    release = threading.Event()
+
+    def hold(email):
+        in_login.set()
+        release.wait(2)
+
+    tour = make_tour(vault, FakeClient(on_login=hold))
+    tour.start()
+    assert in_login.wait(2)
+
+    tour.stop()
+    assert tour.snapshot()["state"] == "stopping"
+    with pytest.raises(AlreadyRunning):
+        tour.start()
+
+    release.set()
+    tour._thread.join(2)
+    assert tour.snapshot()["state"] == "finished"
+    assert tour.snapshot()["done"] == 1
