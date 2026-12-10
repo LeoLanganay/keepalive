@@ -69,9 +69,9 @@ class Vault:
             n = stored["n"]
             nonce, ciphertext = _b64d(stored["nonce"]), _b64d(stored["ciphertext"])
         except (ValueError, KeyError, TypeError) as exc:
-            raise CorruptVault(f"unreadable vault file: {path}") from exc
+            raise CorruptVault(f"fichier du coffre illisible : {path}") from exc
         if stored.get("version") != FORMAT_VERSION:
-            raise CorruptVault(f"unsupported vault version: {stored.get('version')}")
+            raise CorruptVault(f"version de coffre inconnue : {stored.get('version')}")
         key = _derive(master, salt, n)
         try:
             plain = AESGCM(key).decrypt(nonce, ciphertext, _header(salt, n))
