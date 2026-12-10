@@ -29,8 +29,10 @@ jobs:
       - name: Build the executable
         shell: pwsh
         run: |
-          $dll = uv run python -c "import os, sys; print(os.path.join(sys.base_prefix, 'python3t.dll'))"
-          if (-not (Test-Path $dll)) { throw "python3t.dll not found at $dll" }
+          $python = uv run python -c "import sys; print(sys.base_prefix)"
+          Get-ChildItem $python -Recurse -Filter "python3*.dll" | ForEach-Object FullName
+          $dll = Get-ChildItem $python -Recurse -Filter "python3t.dll" | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dll) { throw "python3t.dll not found under $python" }
           uv run pyinstaller --onefile --clean --noconfirm --name keepalive `
             --add-data "src/keepalive/static;keepalive/static" `
             --add-binary "$dll;." `
