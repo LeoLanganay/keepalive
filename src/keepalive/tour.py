@@ -14,6 +14,9 @@ from keepalive.vault import Account, Vault
 # or the connection is down, and insisting would make it worse.
 STREAK_LIMIT = 5
 STREAK_STATUSES = {"network", "other"}
+# Each retry of a refused password is a failed attempt for MEGA, which locks the account
+# after a few. These accounts wait until the password is changed in the app.
+NEEDS_USER = {"bad_password", "blocked"}
 
 
 class AlreadyRunning(Exception):
@@ -31,6 +34,8 @@ class Progress:
 
 
 def is_due(account: Account, now: datetime, days: int) -> bool:
+    if account.last_status in NEEDS_USER:
+        return False
     if account.last_ok is None:
         return True
     return now - datetime.fromisoformat(account.last_ok) >= timedelta(days=days)
@@ -61,7 +66,7 @@ class Tour:
 
     def select(self, retry_failed: bool = False) -> list[Account]:
         if retry_failed:
-            return [a for a in self.vault.accounts if a.last_status not in (None, "ok")]
+            return [a for a in self.vault.accounts if a.last_status in STREAK_STATUSES]
         days = self.vault.settings.due_after_days
         return [a for a in self.vault.accounts if is_due(a, self.now(), days)]
 

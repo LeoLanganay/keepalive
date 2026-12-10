@@ -189,3 +189,16 @@ def test_stop_is_visible_while_the_current_login_finishes(vault):
     tour._thread.join(2)
     assert tour.snapshot()["state"] == "finished"
     assert tour.snapshot()["done"] == 1
+
+
+def test_refused_or_blocked_accounts_are_never_retried_automatically(vault):
+    # MEGA locks an account after a few wrong passwords: retrying would make it worse.
+    vault.accounts = [
+        Account("bad@x.com", "pw", last_status="bad_password"),
+        Account("blocked@x.com", "pw", last_status="blocked", last_ok=ago(90)),
+        Account("net@x.com", "pw", last_status="network"),
+    ]
+    tour = make_tour(vault, FakeClient())
+
+    assert [a.email for a in tour.select()] == ["net@x.com"]
+    assert [a.email for a in tour.select(retry_failed=True)] == ["net@x.com"]
