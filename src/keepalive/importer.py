@@ -36,6 +36,11 @@ def parse(text: str, existing: set[str]) -> Preview:
     for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
+        if "\ufffd" in line:
+            # Replacement character: the file was decoded with the wrong encoding, so the
+            # password would be stored wrong.
+            preview.rejected.append(Rejected(number, "caractères illisibles (encodage)"))
+            continue
         match = SEPARATOR.search(line)
         if not match:
             preview.rejected.append(Rejected(number, "séparateur manquant"))

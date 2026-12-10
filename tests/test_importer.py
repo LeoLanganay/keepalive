@@ -51,3 +51,12 @@ def test_check_email():
     assert check_email("a@example.com") is None
     assert check_email("a@example") is not None
     assert check_email("a b@example.com") is not None
+
+
+def test_lines_damaged_by_a_wrong_encoding_are_rejected():
+    preview = parse("a@example.com:caf\ufffd\nb@example.com:café", set())
+
+    assert [(r.line_number, r.reason) for r in preview.rejected] == [
+        (1, "caractères illisibles (encodage)")
+    ]
+    assert preview.valid == [("b@example.com", "café")]
