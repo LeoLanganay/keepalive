@@ -18,9 +18,11 @@ uv sync
 uv run keepalive
 ```
 
-The browser opens on `http://127.0.0.1:8765/`. On Linux, set `LOCALAPPDATA` to a folder
-containing `MEGAcmd/MEGAclient.exe` (any executable that mimics it) to try a login round
-without a real MEGA account.
+The browser opens on `http://127.0.0.1:8765/`. `--port` picks another port: under WSL in
+mirrored networking mode, Windows and Linux share 127.0.0.1, so a copy running on Windows
+would otherwise answer instead. On Linux, set `LOCALAPPDATA` to a folder containing
+`MEGAcmd/MEGAclient.exe` (any executable that mimics it) to try a login round without a
+real MEGA account.
 
 ## Using it on Windows
 

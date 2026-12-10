@@ -17,10 +17,11 @@ PORT = 8765
 def main() -> None:
     parser = argparse.ArgumentParser(prog="keepalive")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    parser.add_argument("--port", type=int, default=PORT, help=f"local port (default {PORT})")
     args = parser.parse_args()
-    url = f"http://{HOST}:{PORT}/"
+    url = f"http://{HOST}:{args.port}/"
 
-    if port_in_use():
+    if port_in_use(args.port):
         # Already running: two instances would write the same vault, so reuse the first one.
         print(f"keepalive est déjà ouvert : {url}")
         if not args.no_browser:
@@ -34,7 +35,7 @@ def main() -> None:
 
     home = default_home()
     app = create_app(home, on_quit=quit_server)
-    server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=args.port, log_level="warning"))
 
     print(f"keepalive tourne sur {url}")
     print(f"Données : {home}")
@@ -44,10 +45,10 @@ def main() -> None:
     server.run()
 
 
-def port_in_use() -> bool:
+def port_in_use(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(1)  # some firewalls drop instead of refusing: do not hang
-        return probe.connect_ex((HOST, PORT)) == 0
+        return probe.connect_ex((HOST, port)) == 0
 
 
 if __name__ == "__main__":
