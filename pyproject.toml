@@ -11,6 +11,9 @@ dependencies = [
     "uvicorn==0.56.0",
 ]
 
+[project.scripts]
+keepalive = "keepalive.__main__:main"
+
 [dependency-groups]
 build = [
     "pyinstaller==6.22.3",
