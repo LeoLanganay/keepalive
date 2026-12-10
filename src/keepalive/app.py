@@ -1,7 +1,8 @@
 """Local HTTP API and page. Served on 127.0.0.1 only, for one user on one machine."""
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -74,11 +75,17 @@ class Session:
             raise HTTPException(401, "coffre verrouillé")
         return self.vault
 
-    def require_idle(self) -> Vault:
+    @contextmanager
+    def editing(self) -> Iterator[Vault]:
+        """Hold the lock for a change to the accounts, refused while a tour runs.
+
+        The check and the write happen under the same lock, so a tour cannot start between.
+        """
         vault = self.require_vault()
-        if self.tour.running:
-            raise HTTPException(409, "une tournée est en cours")
-        return vault
+        with self.lock:
+            if self.tour.running:
+                raise HTTPException(409, "une tournée est en cours")
+            yield vault
 
 
 def create_app(
@@ -153,15 +160,13 @@ def create_app(
 
     @app.post("/api/accounts")
     def add_account(body: NewAccount):
-        vault = session.require_idle()
         email = body.email.strip()
         if reason := check_email(email):
             raise HTTPException(422, reason)
         if not body.password:
             raise HTTPException(422, "mot de passe vide")
-        with session.lock:
-            if email.lower() in {a.email.lower() for a in vault.accounts}:
-                raise HTTPException(409, "ce compte existe déjà")
+        with session.editing() as vault:
+            _refuse_duplicate(vault, email)  # fail fast, before a login test of up to 2 min
         account = Account(email, body.password)
         if body.test:
             result = _test_login(session, email, body.password)
@@ -169,15 +174,15 @@ def create_app(
                 raise HTTPException(422, f"connexion refusée ({result.status}) : {result.message}")
             account.last_ok = datetime.now(UTC).isoformat(timespec="seconds")
             account.last_status = "ok"
-        with session.lock:
+        with session.editing() as vault:
+            _refuse_duplicate(vault, email)  # another tab may have added it meanwhile
             vault.accounts.append(account)
             vault.save()
         return {"ok": True}
 
     @app.delete("/api/accounts/{email}")
     def delete_account(email: str):
-        vault = session.require_idle()
-        with session.lock:
+        with session.editing() as vault:
             kept = [a for a in vault.accounts if a.email.lower() != email.lower()]
             if len(kept) == len(vault.accounts):
                 raise HTTPException(404, "compte inconnu")
@@ -196,8 +201,7 @@ def create_app(
 
     @app.post("/api/import/commit")
     def import_commit(body: ImportText):
-        vault = session.require_idle()
-        with session.lock:
+        with session.editing() as vault:
             preview = parse(body.text, {a.email.lower() for a in vault.accounts})
             vault.accounts.extend(Account(e, p) for e, p in preview.valid)
             vault.save()
@@ -205,10 +209,9 @@ def create_app(
 
     @app.put("/api/settings")
     def update_settings(body: SettingsIn):
-        vault = session.require_idle()
         if body.pause_min > body.pause_max:
             raise HTTPException(422, "pause minimale supérieure à la maximale")
-        with session.lock:
+        with session.editing() as vault:
             vault.settings = Settings(**body.model_dump())
             vault.save()
         return {"ok": True}
@@ -260,6 +263,11 @@ def create_app(
     return app
 
 
+def _refuse_duplicate(vault: Vault, email: str) -> None:
+    if email.lower() in {a.email.lower() for a in vault.accounts}:
+        raise HTTPException(409, "ce compte existe déjà")
+
+
 def _parse(session: Session, text: str):
     vault = session.require_vault()
     with session.lock:
@@ -271,7 +279,7 @@ def _test_login(session: Session, email: str, password: str):
     if not session.megacmd_busy.acquire(blocking=False):
         raise HTTPException(409, "un test de connexion est déjà en cours")
     try:
-        if session.tour.running:  # started between require_idle() and the acquire above
+        if session.tour.running:  # a tour may have started after the editing() check
             raise HTTPException(409, "une tournée est en cours")
         session.client.logout()
         try:

@@ -166,3 +166,15 @@ def test_unlocking_again_keeps_the_running_tour(unlocked):
     assert unlocked.get("/api/tour").json()["state"] in ("running", "stopping")
     assert unlocked.post("/api/tour/start", json={}).status_code == 409
     unlocked.post("/api/tour/stop")
+
+
+def test_changes_are_refused_while_a_tour_runs(unlocked):
+    unlocked.put("/api/settings", json={"due_after_days": 30, "pause_min": 5, "pause_max": 5})
+    unlocked.post("/api/import/commit", json={"text": "a@x.com:pw\nb@x.com:pw"})
+    unlocked.post("/api/tour/start", json={})
+
+    new = {"email": "c@x.com", "password": "pw"}
+    assert unlocked.post("/api/accounts", json=new).status_code == 409
+    assert unlocked.delete("/api/accounts/a@x.com").status_code == 409
+    assert unlocked.post("/api/import/commit", json={"text": "d@x.com:pw"}).status_code == 409
+    unlocked.post("/api/tour/stop")
