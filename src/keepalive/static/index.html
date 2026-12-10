@@ -119,6 +119,7 @@
   th { font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);
        border-bottom: 2px solid var(--ink); }
   td.email { overflow-wrap: anywhere; font-weight: 600; min-width: 280px; }
+  td.actions .buttons { display: flex; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; }
   .small { color: var(--muted); font-size: 15px; margin-top: var(--s1); }
   td button { min-height: 44px; padding: var(--s1) var(--s4); }
   .empty { text-align: center; color: var(--muted); padding: var(--s6) var(--s4); }
@@ -158,8 +159,14 @@
     td.last::before { content: "Dernière connexion : "; }
     td.state { grid-column: 1; min-width: 0; }
     td.state .badge { white-space: normal; }
-    td.actions { grid-column: 2; grid-row: 2 / span 2; align-self: center; }
+    td.actions { grid-column: 1 / -1; margin-top: var(--s2); }
+    td.actions .buttons { justify-content: flex-start; }
   }
+  dialog { width: min(480px, calc(100% - 2 * var(--s4))); padding: var(--s5);
+           background: var(--card); color: var(--ink);
+           border: 1px solid var(--line); border-radius: var(--radius); }
+  dialog::backdrop { background: rgb(27 33 29 / 0.45); }
+  .excluded { color: var(--bad); font-size: 16px; margin-top: var(--s1); }
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; animation: none !important; }
   }
@@ -299,6 +306,23 @@
     </section>
   </div>
 
+  <dialog id="pw-dialog" aria-labelledby="pw-title">
+    <form id="pw-form">
+      <h2 id="pw-title">Modifier le mot de passe</h2>
+      <p class="hint" id="pw-email"></p>
+      <label for="pw-new">Nouveau mot de passe</label>
+      <input id="pw-new" type="password" autocomplete="off" required>
+      <label class="check">
+        <input id="pw-test" type="checkbox" checked> Tester la connexion avant d'enregistrer
+      </label>
+      <p id="pw-msg" role="alert"></p>
+      <div class="row">
+        <button class="primary" type="submit" id="pw-submit">Enregistrer</button>
+        <button type="button" id="pw-cancel">Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
   <section id="bye" class="lock hidden">
     <h2>keepalive est fermé</h2>
     <p>Vous pouvez fermer cet onglet.</p>
@@ -418,12 +442,16 @@ async function loadAccounts() {
   $("n-failed").textContent = failed;
   $("start").textContent = `Lancer la tournée (${due} compte${due > 1 ? "s" : ""})`;
   $("start").disabled = due === 0;
-  $("retry").textContent = `Relancer les échecs (${failed})`;
-  $("retry").disabled = failed === 0;
+  const retryable = accounts.filter((a) => RETRYABLE.includes(a.last_status)).length;
+  $("retry").textContent = `Relancer les échecs (${retryable})`;
+  $("retry").disabled = retryable === 0;
   renderRows();
 }
 
 const isFailed = (a) => a.last_status !== null && a.last_status !== "ok";
+// Only these are retried: a refused password retried too often gets the account locked.
+const RETRYABLE = ["network", "other"];
+const NEEDS_USER = ["bad_password", "blocked"];
 
 function renderRows() {
   const query = $("search").value.trim().toLowerCase();
@@ -472,9 +500,22 @@ function accountRow(account) {
     detail.textContent = account.last_error;
     state.append(detail);
   }
+  if (NEEDS_USER.includes(account.last_status)) {
+    const excluded = document.createElement("div");
+    excluded.className = "excluded";
+    excluded.textContent = "Exclu des tournées. Corrigez le mot de passe avec Modifier.";
+    state.append(excluded);
+  }
 
   const actions = document.createElement("td");
   actions.className = "actions";
+  const buttons = document.createElement("div");
+  buttons.className = "buttons";
+  const change = document.createElement("button");
+  change.type = "button";
+  change.textContent = "Modifier";
+  change.setAttribute("aria-label", `Modifier le mot de passe de ${account.email}`);
+  change.addEventListener("click", () => openPasswordDialog(account.email));
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "danger";
@@ -487,11 +528,41 @@ function accountRow(account) {
       await loadAccounts();
     } catch (error) { alert(error.message); }
   });
-  actions.append(remove);
+  buttons.append(change, remove);
+  actions.append(buttons);
 
   tr.append(email, last, state, actions);
   return tr;
 }
+
+// Changement de mot de passe
+let editedEmail = null;
+
+function openPasswordDialog(email) {
+  editedEmail = email;
+  $("pw-email").textContent = email;
+  $("pw-new").value = "";
+  $("pw-msg").textContent = "";
+  $("pw-dialog").showModal();
+  $("pw-new").focus();
+}
+
+$("pw-cancel").addEventListener("click", () => $("pw-dialog").close());
+
+$("pw-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const test = $("pw-test").checked;
+  $("pw-submit").disabled = true;
+  say("pw-msg", test ? "Connexion en cours, cela peut prendre une minute..." : "", true);
+  try {
+    await api("PUT", `/api/accounts/${encodeURIComponent(editedEmail)}`, {
+      password: $("pw-new").value, test,
+    });
+    $("pw-dialog").close();
+    await loadAccounts();
+  } catch (error) { say("pw-msg", error.message); }
+  $("pw-submit").disabled = false;
+});
 
 $("search").addEventListener("input", renderRows);
 $("filter").addEventListener("change", renderRows);
