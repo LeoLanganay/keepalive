@@ -1,4 +1,5 @@
 import subprocess
+import sys
 
 import pytest
 
@@ -12,6 +13,7 @@ from keepalive.mega import MegaCmd, MegaCmdMissing, classify, clean_message
         (-9, "", "bad_password"),
         (1, "[err: ] Login failed: Invalid email or incorrect password", "bad_password"),
         (2**32 - 9, "", "bad_password"),  # -9 reported as unsigned by Windows
+        (2**31, "", "other"),  # lowest negative value once wrapped
         (-16, "", "blocked"),
         (1, "Account suspended", "blocked"),
         (-3, "", "network"),
@@ -72,3 +74,17 @@ def test_timeout_message_does_not_leak_the_password(tmp_path, monkeypatch):
 def test_missing_megacmd_is_reported(tmp_path):
     with pytest.raises(MegaCmdMissing):
         MegaCmd(tmp_path / "absent.exe").login("a@example.com", "pw")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a shell script")
+def test_login_reads_the_output_of_a_real_process(tmp_path):
+    script = tmp_path / "MEGAclient.exe"
+    script.write_text(
+        "#!/bin/sh\necho 'Login failed: Invalid email or incorrect password' >&2\nexit 9\n"
+    )
+    script.chmod(0o755)
+
+    result = MegaCmd(script).login("a@example.com", "pw")
+
+    assert result.status == "bad_password"
+    assert "incorrect password" in result.message

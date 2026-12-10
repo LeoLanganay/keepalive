@@ -7,6 +7,7 @@ wrappers go through cmd.exe, which rewrites passwords containing ^ & % ! < > | o
 import contextlib
 import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,7 +39,7 @@ def default_exe() -> Path:
 
 
 def classify(returncode: int, output: str) -> str:
-    if returncode > 2**31:
+    if returncode >= 2**31:
         returncode -= 2**32
     if returncode == 0:
         return "ok"
@@ -68,27 +69,30 @@ class MegaCmd:
 
     def login(self, email: str, password: str) -> LoginResult:
         try:
-            done = self._run("login", email, password)
+            returncode, output = self._run("login", email, password)
         except subprocess.TimeoutExpired:
             # Never use str(exc) here: it contains the full command line, password included.
             return LoginResult("network", f"pas de réponse après {LOGIN_TIMEOUT} s")
-        output = done.stdout + done.stderr
-        return LoginResult(classify(done.returncode, output), clean_message(output, password))
+        return LoginResult(classify(returncode, output), clean_message(output, password))
 
     def logout(self) -> None:
         # On timeout, the next login reports the stuck session on its own.
         with contextlib.suppress(subprocess.TimeoutExpired):
             self._run("logout")
 
-    def _run(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def _run(self, *args: str) -> tuple[int, str]:
         if not self.exe.exists():
             raise MegaCmdMissing(f"MEGAcmd introuvable : {self.exe}")
-        return subprocess.run(
-            [str(self.exe), *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=LOGIN_TIMEOUT,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        # Output goes to a file, not a pipe: MEGAclient may start MEGAcmdServer, which would
+        # inherit a pipe and keep it open, so reading it after a timeout would never end.
+        with tempfile.TemporaryFile() as out:
+            done = subprocess.run(
+                [str(self.exe), *args],
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                timeout=LOGIN_TIMEOUT,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            out.seek(0)
+            return done.returncode, out.read().decode("utf-8", errors="replace")
