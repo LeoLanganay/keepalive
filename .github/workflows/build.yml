@@ -34,19 +34,25 @@ jobs:
         shell: pwsh
         run: |
           $env:KEEPALIVE_HOME = "$env:RUNNER_TEMP\keepalive-home"
-          $app = Start-Process dist\keepalive.exe -ArgumentList "--no-browser" -PassThru
+          $out = "$env:RUNNER_TEMP\keepalive.out"
+          $err = "$env:RUNNER_TEMP\keepalive.err"
+          $app = Start-Process dist\keepalive.exe -ArgumentList "--no-browser" -PassThru `
+            -RedirectStandardOutput $out -RedirectStandardError $err
           try {
             $status = $null
             foreach ($i in 1..30) {
               Start-Sleep -Seconds 1
-              try { $status = Invoke-RestMethod http://127.0.0.1:8765/api/status; break } catch {}
+              if ($app.HasExited) { break }
+              try { $status = Invoke-RestMethod http://127.0.0.1:8765/api/status -TimeoutSec 2; break } catch {}
             }
             if (-not $status) { throw "the executable did not answer on port 8765" }
             $page = Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing
             if ($page.Content -notmatch "keepalive") { throw "the page is not served" }
             "status: $($status | ConvertTo-Json -Compress)"
           } finally {
-            Stop-Process -Id $app.Id -Force
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+            "--- stdout"; Get-Content $out -ErrorAction SilentlyContinue
+            "--- stderr"; Get-Content $err -ErrorAction SilentlyContinue
           }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
