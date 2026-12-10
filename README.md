@@ -36,9 +36,30 @@ real MEGA account.
 5. "Lancer la tournée" logs into every account not seen for 30 days, with a random pause
    of 10 to 30 seconds between two accounts. Keep the black console window open meanwhile.
 
-The vault lives in `%APPDATA%\keepalive\keepalive.vault`, with the previous version kept as
-`keepalive.vault.bak`. Copying both to a USB stick is a complete backup: they are
-unreadable without the master password.
+## Backup and restore
+
+Everything lives in one file, `%APPDATA%\keepalive\keepalive.vault`: accounts, passwords,
+last login dates, statuses and settings. The executable holds no data and can be downloaded
+again from the releases. A backup is that file plus the master password, kept apart: the
+file on a USB stick, the password on paper. Without the password the file cannot be opened,
+and there is no way to recover it.
+
+Copy the vault after adding accounts and after a round. An older copy still works: it only
+lacks the accounts added since, and its older login dates make the next round reconnect
+some accounts earlier than needed.
+
+To restore, on the same PC or a new one:
+
+1. Install MEGAcmd and download `keepalive.exe`.
+2. Copy `keepalive.vault` into `%APPDATA%\keepalive\` (type that path in the Explorer
+   address bar; create the `keepalive` folder if it does not exist).
+3. Start `keepalive.exe`. It offers to open the vault instead of creating one: enter the
+   master password.
+
+`keepalive.vault.bak` is the version before the last save. If the vault is damaged, the
+app reports it as unreadable, or refuses a master password known to be right (encryption
+cannot tell a damaged file from a wrong password). Then close the app, rename
+`keepalive.vault.bak` to `keepalive.vault` and start again: at most the last change is lost.
 
 ## Stack and choices
 
