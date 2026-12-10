@@ -324,7 +324,9 @@ async function api(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || `erreur ${response.status}`);
+  // Validation errors from FastAPI come as a list of objects, not a sentence.
+  const detail = Array.isArray(data.detail) ? data.detail[0]?.msg : data.detail;
+  if (!response.ok) throw new Error(detail || `erreur ${response.status}`);
   return data;
 }
 
