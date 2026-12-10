@@ -57,8 +57,8 @@ To restore, on the same PC or a new one:
    master password.
 
 `keepalive.vault.bak` is the version before the last save. If the vault is damaged, the
-app reports it as unreadable, or refuses a master password known to be right (encryption
-cannot tell a damaged file from a wrong password). Then close the app, rename
+app says "fichier du coffre illisible", or refuses a master password known to be right
+(encryption cannot tell a damaged file from a wrong password). Then close the app, rename
 `keepalive.vault.bak` to `keepalive.vault` and start again: at most the last change is lost.
 
 ## Stack and choices
