@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 FORMAT_VERSION = 1
 SCRYPT_N = 2**17
 VAULT_NAME = "keepalive.vault"
+SWAP_ATTEMPTS = 5
 
 
 class WrongPassword(Exception):
@@ -31,7 +32,7 @@ class CorruptVault(Exception):
 @dataclass
 class Account:
     email: str
-    password: str
+    password: str = field(repr=False)  # keeps it out of logs and test failure output
     last_ok: str | None = None  # ISO timestamp of the last successful login
     last_status: str | None = None  # "ok", "bad_password", "network", "other"
     last_error: str | None = None
@@ -131,28 +132,26 @@ def _b64d(text: str) -> bytes:
 
 
 def _write_atomic(path: Path, payload: bytes) -> None:
-    """Write next to the target then swap, keeping the previous file as .bak."""
+    """Replace path with payload, keeping the previous version as <name>.bak."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    if path.exists():
+        _write_then_swap(path.with_name(path.name + ".bak"), path.read_bytes())
+    _write_then_swap(path, payload)
+
+
+def _write_then_swap(target: Path, payload: bytes) -> None:
+    """Write a temporary file next to target, then swap: target is never half written."""
+    tmp = target.with_name(target.name + ".tmp")
     with open(tmp, "wb") as f:
         f.write(payload)
         f.flush()
         os.fsync(f.fileno())
-    if path.exists():
-        _replace(path, path.with_suffix(".bak"), copy=True)
-    _replace(tmp, path)
-
-
-def _replace(src: Path, dst: Path, copy: bool = False) -> None:
     # On Windows an antivirus or the indexer can hold the file for a moment.
-    for attempt in range(3):
+    for attempt in range(SWAP_ATTEMPTS):
         try:
-            if copy:
-                dst.write_bytes(src.read_bytes())
-            else:
-                os.replace(src, dst)
+            os.replace(tmp, target)
             return
         except PermissionError:
-            if attempt == 2:
+            if attempt == SWAP_ATTEMPTS - 1:
                 raise
-            time.sleep(0.2 * (attempt + 1))
+            time.sleep(0.25 * 2**attempt)  # 0.25 s, 0.5 s, 1 s, 2 s

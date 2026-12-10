@@ -64,5 +64,9 @@ def test_each_save_uses_a_new_nonce_and_keeps_a_backup(path):
     vault.save()
 
     assert json.loads(path.read_text())["nonce"] != first
-    assert path.with_suffix(".bak").exists()
-    assert not path.with_suffix(".tmp").exists()
+    assert json.loads((path.parent / "test.vault.bak").read_text())["nonce"] == first
+    assert not list(path.parent.glob("*.tmp"))
+
+
+def test_account_repr_hides_the_password():
+    assert "S3cr3t" not in repr(Account("a@example.com", "S3cr3t"))
