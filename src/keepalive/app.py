@@ -117,13 +117,18 @@ def create_app(
     @app.post("/api/unlock")
     def unlock(body: Master):
         try:
-            session.open(Vault.open(session.path, body.master))
+            vault = Vault.open(session.path, body.master)
         except FileNotFoundError:
             raise HTTPException(404, "aucun coffre") from None
         except WrongPassword:
             raise HTTPException(401, "mot de passe maître incorrect") from None
         except CorruptVault as exc:
             raise HTTPException(500, str(exc)) from None
+        with session.lock:
+            # A second tab may unlock again: keep the open vault and its running tour,
+            # otherwise two tours would write the same file and fight over MEGAcmd.
+            if session.vault is None:
+                session.open(vault)
         return {"ok": True}
 
     @app.get("/api/accounts")

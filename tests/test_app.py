@@ -153,3 +153,16 @@ def test_tour_runs_to_the_end(unlocked):
         time.sleep(0.02)
     assert state["done"] == 2
     assert state["counts"] == {"ok": 2}
+
+
+def test_unlocking_again_keeps_the_running_tour(unlocked):
+    unlocked.put("/api/settings", json={"due_after_days": 30, "pause_min": 5, "pause_max": 5})
+    unlocked.post("/api/import/commit", json={"text": "a@x.com:pw\nb@x.com:pw"})
+    unlocked.post("/api/tour/start", json={})
+
+    assert unlocked.post("/api/unlock", json={"master": "wrong one"}).status_code == 401
+    assert unlocked.post("/api/unlock", json={"master": "long enough"}).status_code == 200
+
+    assert unlocked.get("/api/tour").json()["state"] in ("running", "stopping")
+    assert unlocked.post("/api/tour/start", json={}).status_code == 409
+    unlocked.post("/api/tour/stop")
