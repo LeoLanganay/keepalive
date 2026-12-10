@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>keepalive</title>
+<style>
+  :root {
+    --paper: #f4f1ea;
+    --card: #fffdf8;
+    --ink: #1f2421;
+    --muted: #5d625e;
+    --line: #d9d3c5;
+    --accent: #1d5c47;
+    --accent-ink: #ffffff;
+    --ok: #1d5c47;
+    --warn: #8a5a00;
+    --bad: #a3261b;
+    --radius: 6px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 20px 64px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: 0.02em; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+           border-bottom: 2px solid var(--ink); padding-bottom: 12px; margin-bottom: 24px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+            padding: 20px; margin-bottom: 20px; }
+  label { display: block; font-weight: 600; margin: 12px 0 4px; }
+  input[type=text], input[type=email], input[type=password], input[type=number], textarea {
+    width: 100%; padding: 10px 12px; font: inherit; color: inherit;
+    border: 1px solid #b9b2a2; border-radius: var(--radius); background: #fff;
+  }
+  input[type=number] { width: 110px; }
+  textarea { min-height: 140px; font-family: Consolas, monospace; font-size: 14px; }
+  input:focus-visible, textarea:focus-visible, button:focus-visible, select:focus-visible {
+    outline: 3px solid #e0a526; outline-offset: 1px;
+  }
+  button {
+    font: inherit; font-weight: 600; cursor: pointer; padding: 10px 18px;
+    border-radius: var(--radius); border: 1px solid var(--ink); background: #fff; color: var(--ink);
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.danger { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .hint { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+  .error { color: var(--bad); font-weight: 600; }
+  .success { color: var(--ok); font-weight: 600; }
+  .hidden { display: none !important; }
+
+  .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0;
+             border: 1px solid var(--line); border-radius: var(--radius); background: var(--card);
+             margin-bottom: 20px; }
+  .summary div { padding: 16px 20px; border-right: 1px solid var(--line); }
+  .summary div:last-child { border-right: 0; }
+  .summary strong { display: block; font-size: 34px; line-height: 1.1;
+                    font-variant-numeric: tabular-nums; }
+  .summary span { color: var(--muted); }
+
+  .count { font-size: 44px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .count small { font-size: 22px; color: var(--muted); font-weight: 600; }
+  .bar { height: 14px; background: #e7e1d3; border-radius: 7px; overflow: hidden; margin: 14px 0; }
+  .bar div { height: 100%; width: 0; background: var(--accent); transition: width 0.4s; }
+
+  nav { display: flex; gap: 4px; margin-bottom: -1px; }
+  nav button { border-radius: var(--radius) var(--radius) 0 0; border-color: var(--line);
+               background: transparent; font-weight: 500; }
+  nav button[aria-selected=true] { background: var(--card); border-bottom-color: var(--card);
+                                   font-weight: 700; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line);
+           vertical-align: top; }
+  th { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  td.email { word-break: break-all; }
+  td.small { color: var(--muted); font-size: 13px; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 13px;
+           font-weight: 600; border: 1px solid currentColor; white-space: nowrap; }
+  .s-ok { color: var(--ok); } .s-due { color: var(--warn); } .s-bad { color: var(--bad); }
+  .s-none { color: var(--muted); }
+  .lock { max-width: 440px; margin: 10vh auto 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>keepalive</h1>
+    <button id="quit" class="hidden" type="button">Quitter</button>
+  </header>
+
+  <!-- Premier lancement ou déverrouillage -->
+  <section id="lock" class="lock hidden">
+    <form id="create-form" class="hidden">
+      <h2>Créer le coffre</h2>
+      <p class="hint">Les comptes seront enregistrés chiffrés sur ce PC. Choisissez un mot de passe
+        maître et notez-le sur papier : sans lui, le coffre ne peut pas être ouvert.</p>
+      <label for="new-master">Mot de passe maître (8 caractères minimum)</label>
+      <input id="new-master" type="password" autocomplete="new-password" required minlength="8">
+      <label for="new-master-2">Le retaper</label>
+      <input id="new-master-2" type="password" autocomplete="new-password" required>
+      <p id="create-msg" class="error" role="alert"></p>
+      <button class="primary" type="submit">Créer</button>
+    </form>
+    <form id="unlock-form" class="hidden">
+      <h2>Ouvrir le coffre</h2>
+      <label for="master">Mot de passe maître</label>
+      <input id="master" type="password" autocomplete="current-password" required>
+      <p id="unlock-msg" class="error" role="alert"></p>
+      <button class="primary" type="submit">Ouvrir</button>
+    </form>
+  </section>
+
+  <div id="app" class="hidden">
+    <div class="summary" aria-live="polite">
+      <div><strong id="n-total">0</strong><span>comptes</span></div>
+      <div><strong id="n-due">0</strong><span>à connecter</span></div>
+      <div><strong id="n-failed">0</strong><span>en échec</span></div>
+    </div>
+
+    <section id="tour" aria-labelledby="tour-title">
+      <h2 id="tour-title">Tournée de connexion</h2>
+      <div id="tour-idle">
+        <p class="hint" id="tour-last"></p>
+        <div class="row">
+          <button id="start" class="primary" type="button">Lancer la tournée</button>
+          <button id="retry" type="button">Relancer les échecs</button>
+        </div>
+      </div>
+      <div id="tour-running" class="hidden" aria-live="polite">
+        <div class="count"><span id="t-done">0</span> <small>/ <span id="t-total">0</span></small></div>
+        <div class="bar" role="progressbar" aria-labelledby="tour-title" id="t-bar-wrap"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="t-bar"></div></div>
+        <p id="t-current"></p>
+        <p class="hint" id="t-counts"></p>
+        <div class="row">
+          <button id="pause" type="button">Pause</button>
+          <button id="resume" class="hidden" type="button">Reprendre</button>
+          <button id="stop" class="danger" type="button">Arrêter</button>
+        </div>
+        <p class="hint">Laissez la fenêtre noire ouverte pendant la tournée.</p>
+      </div>
+    </section>
+
+    <nav role="tablist">
+      <button role="tab" aria-selected="true" data-tab="accounts" type="button">Comptes</button>
+      <button role="tab" aria-selected="false" data-tab="add" type="button">Ajouter</button>
+      <button role="tab" aria-selected="false" data-tab="import" type="button">Importer</button>
+      <button role="tab" aria-selected="false" data-tab="settings" type="button">Réglages</button>
+    </nav>
+
+    <section id="tab-accounts" role="tabpanel">
+      <div class="row">
+        <input id="search" type="text" placeholder="Rechercher une adresse" aria-label="Rechercher"
+               style="flex: 1; min-width: 200px">
+        <select id="filter" aria-label="Filtrer" style="padding: 10px; font: inherit">
+          <option value="all">Tous</option>
+          <option value="due">À connecter</option>
+          <option value="failed">En échec</option>
+        </select>
+      </div>
+      <p class="hint" id="list-count"></p>
+      <table>
+        <thead><tr><th>Adresse</th><th>Dernière connexion</th><th>État</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+
+    <section id="tab-add" role="tabpanel" class="hidden">
+      <form id="add-form">
+        <h2>Ajouter un compte</h2>
+        <label for="add-email">Adresse email</label>
+        <input id="add-email" type="email" autocomplete="off" required>
+        <label for="add-password">Mot de passe</label>
+        <div class="row">
+          <input id="add-password" type="password" autocomplete="off" required style="flex: 1">
+          <button id="add-show" type="button">Afficher</button>
+        </div>
+        <label class="row" style="font-weight: 400">
+          <input id="add-test" type="checkbox" checked> Tester la connexion avant d'enregistrer
+        </label>
+        <p id="add-msg" role="alert"></p>
+        <button class="primary" type="submit" id="add-submit">Ajouter</button>
+      </form>
+    </section>
+
+    <section id="tab-import" role="tabpanel" class="hidden">
+      <h2>Importer une liste</h2>
+      <p class="hint">Une ligne par compte : <code>adresse:mot de passe</code>. Le point-virgule
+        et le copier-coller de deux colonnes Excel fonctionnent aussi.</p>
+      <label for="import-file">Depuis un fichier texte</label>
+      <input id="import-file" type="file" accept=".txt,.csv,text/plain">
+      <label for="import-text">Ou coller la liste</label>
+      <textarea id="import-text" spellcheck="false"></textarea>
+      <div class="row" style="margin-top: 12px">
+        <button id="preview" type="button">Vérifier</button>
+        <button id="commit" class="primary hidden" type="button">Importer</button>
+      </div>
+      <div id="preview-out" aria-live="polite"></div>
+    </section>
+
+    <section id="tab-settings" role="tabpanel" class="hidden">
+      <form id="settings-form">
+        <h2>Réglages</h2>
+        <label for="due-days">Reconnecter un compte après (jours)</label>
+        <input id="due-days" type="number" min="1" max="365" required>
+        <label for="pause-min">Pause entre deux comptes, en secondes : minimum puis maximum</label>
+        <div class="row">
+          <input id="pause-min" type="number" min="0" max="600" required aria-label="Minimum">
+          <input id="pause-max" type="number" min="0" max="600" required aria-label="Maximum">
+        </div>
+        <p class="hint">La durée exacte est tirée au hasard entre les deux, pour ne pas
+          ressembler à un robot.</p>
+        <p id="settings-msg" role="alert"></p>
+        <button class="primary" type="submit">Enregistrer</button>
+      </form>
+    </section>
+  </div>
+
+  <section id="bye" class="lock hidden">
+    <h2>keepalive est fermé</h2>
+    <p>Vous pouvez fermer cet onglet.</p>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const STATUS = {
+  ok: ["Connecté", "s-ok"],
+  bad_password: ["Mot de passe refusé", "s-bad"],
+  blocked: ["Compte bloqué", "s-bad"],
+  network: ["Problème réseau", "s-bad"],
+  other: ["Erreur", "s-bad"],
+};
+let accounts = [];
+let polling = null;
+
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: { "X-Keepalive": "1", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || `erreur ${response.status}`);
+  return data;
+}
+
+function show(id, visible) { $(id).classList.toggle("hidden", !visible); }
+
+function say(id, text, ok) {
+  $(id).textContent = text;
+  $(id).className = ok ? "success" : "error";
+}
+
+function daysAgo(iso) {
+  const days = Math.floor((Date.now() - new Date(iso)) / 86400000);
+  const date = new Date(iso).toLocaleDateString("fr-FR");
+  if (days === 0) return `${date} (aujourd'hui)`;
+  return `${date} (il y a ${days} jour${days > 1 ? "s" : ""})`;
+}
+
+// Écrans
+async function boot() {
+  const status = await api("GET", "/api/status");
+  if (status.unlocked) return openApp();
+  show("lock", true);
+  show("create-form", !status.vault_exists);
+  show("unlock-form", status.vault_exists);
+  (status.vault_exists ? $("master") : $("new-master")).focus();
+}
+
+$("create-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if ($("new-master").value !== $("new-master-2").value) {
+    return say("create-msg", "Les deux mots de passe ne sont pas identiques.");
+  }
+  try {
+    await api("POST", "/api/create", { master: $("new-master").value });
+    openApp();
+  } catch (error) { say("create-msg", error.message); }
+});
+
+$("unlock-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("POST", "/api/unlock", { master: $("master").value });
+    openApp();
+  } catch (error) {
+    say("unlock-msg", error.message);
+    $("master").select();
+  }
+});
+
+async function openApp() {
+  show("lock", false);
+  show("app", true);
+  show("quit", true);
+  await loadAccounts();
+  await refreshTour();
+}
+
+$("quit").addEventListener("click", async () => {
+  if (!confirm("Fermer keepalive ? Une tournée en cours sera arrêtée.")) return;
+  await api("POST", "/api/quit").catch(() => {});
+  show("app", false);
+  show("quit", false);
+  show("bye", true);
+});
+
+// Onglets
+document.querySelectorAll("[role=tab]").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll("[role=tab]").forEach((t) => {
+      const selected = t === tab;
+      t.setAttribute("aria-selected", selected);
+      show(`tab-${t.dataset.tab}`, selected);
+    });
+  });
+});
+
+// Liste des comptes
+async function loadAccounts() {
+  const data = await api("GET", "/api/accounts");
+  accounts = data.accounts;
+  $("due-days").value = data.settings.due_after_days;
+  $("pause-min").value = data.settings.pause_min;
+  $("pause-max").value = data.settings.pause_max;
+  const due = accounts.filter((a) => a.due).length;
+  const failed = accounts.filter(isFailed).length;
+  $("n-total").textContent = accounts.length;
+  $("n-due").textContent = due;
+  $("n-failed").textContent = failed;
+  $("start").textContent = `Lancer la tournée (${due} compte${due > 1 ? "s" : ""})`;
+  $("start").disabled = due === 0;
+  $("retry").textContent = `Relancer les échecs (${failed})`;
+  $("retry").disabled = failed === 0;
+  renderRows();
+}
+
+const isFailed = (a) => a.last_status !== null && a.last_status !== "ok";
+
+function renderRows() {
+  const query = $("search").value.trim().toLowerCase();
+  const filter = $("filter").value;
+  const shown = accounts.filter((a) =>
+    a.email.toLowerCase().includes(query) &&
+    (filter === "all" || (filter === "due" && a.due) || (filter === "failed" && isFailed(a))));
+  $("list-count").textContent = `${shown.length} compte${shown.length > 1 ? "s" : ""} affiché${shown.length > 1 ? "s" : ""}`;
+  const tbody = $("rows");
+  tbody.replaceChildren(...shown.map(accountRow));
+}
+
+function accountRow(account) {
+  const tr = document.createElement("tr");
+  const email = document.createElement("td");
+  email.className = "email";
+  email.textContent = account.email;
+
+  const last = document.createElement("td");
+  last.textContent = account.last_ok ? daysAgo(account.last_ok) : "jamais";
+
+  const state = document.createElement("td");
+  const badge = document.createElement("span");
+  let [label, cls] = STATUS[account.last_status] || ["Pas encore testé", "s-none"];
+  if (account.last_status === "ok" && account.due) [label, cls] = ["À reconnecter", "s-due"];
+  badge.className = `badge ${cls}`;
+  badge.textContent = label;
+  state.append(badge);
+  if (account.last_error) {
+    const detail = document.createElement("div");
+    detail.className = "small";
+    detail.textContent = account.last_error;
+    state.append(detail);
+  }
+
+  const actions = document.createElement("td");
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "danger";
+  remove.textContent = "Supprimer";
+  remove.setAttribute("aria-label", `Supprimer ${account.email}`);
+  remove.addEventListener("click", async () => {
+    if (!confirm(`Supprimer le compte ${account.email} de la liste ?`)) return;
+    try {
+      await api("DELETE", `/api/accounts/${encodeURIComponent(account.email)}`);
+      await loadAccounts();
+    } catch (error) { alert(error.message); }
+  });
+  actions.append(remove);
+
+  tr.append(email, last, state, actions);
+  return tr;
+}
+
+$("search").addEventListener("input", renderRows);
+$("filter").addEventListener("change", renderRows);
+
+// Ajout
+$("add-show").addEventListener("click", () => {
+  const field = $("add-password");
+  const hidden = field.type === "password";
+  field.type = hidden ? "text" : "password";
+  $("add-show").textContent = hidden ? "Masquer" : "Afficher";
+});
+
+$("add-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const test = $("add-test").checked;
+  $("add-submit").disabled = true;
+  say("add-msg", test ? "Connexion en cours, cela peut prendre une minute..." : "", true);
+  try {
+    await api("POST", "/api/accounts", {
+      email: $("add-email").value, password: $("add-password").value, test,
+    });
+    say("add-msg", `${$("add-email").value} ajouté.`, true);
+    $("add-email").value = "";
+    $("add-password").value = "";
+    $("add-email").focus();
+    await loadAccounts();
+  } catch (error) { say("add-msg", error.message); }
+  $("add-submit").disabled = false;
+});
+
+// Import
+$("import-file").addEventListener("change", async () => {
+  const file = $("import-file").files[0];
+  if (file) $("import-text").value = await file.text();
+});
+
+$("preview").addEventListener("click", async () => {
+  const out = $("preview-out");
+  try {
+    const result = await api("POST", "/api/import/preview", { text: $("import-text").value });
+    const lines = [
+      `${result.valid.length} compte${result.valid.length > 1 ? "s" : ""} à importer.`,
+      `${result.duplicates.length} déjà présent${result.duplicates.length > 1 ? "s" : ""}, ignoré${result.duplicates.length > 1 ? "s" : ""}.`,
+    ];
+    result.rejected.forEach((r) => lines.push(`Ligne ${r.line_number} ignorée : ${r.reason}.`));
+    out.replaceChildren(...lines.map((text) => {
+      const p = document.createElement("p");
+      p.textContent = text;
+      return p;
+    }));
+    show("commit", result.valid.length > 0);
+  } catch (error) { out.textContent = error.message; }
+});
+
+$("commit").addEventListener("click", async () => {
+  try {
+    const result = await api("POST", "/api/import/commit", { text: $("import-text").value });
+    $("preview-out").textContent = `${result.added} compte${result.added > 1 ? "s" : ""} importé${result.added > 1 ? "s" : ""}.`;
+    $("import-text").value = "";
+    $("import-file").value = "";
+    show("commit", false);
+    await loadAccounts();
+  } catch (error) { $("preview-out").textContent = error.message; }
+});
+
+// Réglages
+$("settings-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("PUT", "/api/settings", {
+      due_after_days: Number($("due-days").value),
+      pause_min: Number($("pause-min").value),
+      pause_max: Number($("pause-max").value),
+    });
+    say("settings-msg", "Réglages enregistrés.", true);
+    await loadAccounts();
+  } catch (error) { say("settings-msg", error.message); }
+});
+
+// Tournée
+$("start").addEventListener("click", () => startTour(false));
+$("retry").addEventListener("click", () => startTour(true));
+$("pause").addEventListener("click", () => api("POST", "/api/tour/pause").then(refreshTour));
+$("resume").addEventListener("click", () => api("POST", "/api/tour/resume").then(refreshTour));
+$("stop").addEventListener("click", () => {
+  if (confirm("Arrêter la tournée ? Les comptes déjà faits restent enregistrés.")) {
+    api("POST", "/api/tour/stop").then(refreshTour);
+  }
+});
+
+async function startTour(retryFailed) {
+  try {
+    await api("POST", "/api/tour/start", { retry_failed: retryFailed });
+    startedAt = Date.now();
+    await refreshTour();
+  } catch (error) { alert(error.message); }
+}
+
+let startedAt = null;
+let wasRunning = false;
+
+async function refreshTour() {
+  const t = await api("GET", "/api/tour");
+  const running = t.state === "running" || t.state === "paused";
+  show("tour-idle", !running);
+  show("tour-running", running);
+  if (running) {
+    const percent = t.total ? Math.round((100 * t.done) / t.total) : 0;
+    $("t-done").textContent = t.done;
+    $("t-total").textContent = t.total;
+    $("t-bar").style.width = `${percent}%`;
+    $("t-bar-wrap").setAttribute("aria-valuenow", percent);
+    $("t-current").textContent = t.state === "paused"
+      ? "En pause."
+      : t.current ? `Connexion à ${t.current}${remaining(t)}` : "Démarrage...";
+    $("t-counts").textContent = Object.entries(t.counts)
+      .map(([status, n]) => `${(STATUS[status] || [status])[0]} : ${n}`).join(" · ");
+    show("pause", t.state === "running");
+    show("resume", t.state === "paused");
+    if (!polling) polling = setInterval(refreshTour, 1000);
+  } else {
+    clearInterval(polling);
+    polling = null;
+    if (t.state === "finished") {
+      $("tour-last").textContent = `Dernière tournée : ${t.end_reason}. ${t.done} sur ${t.total} compte${t.total > 1 ? "s" : ""} traité${t.total > 1 ? "s" : ""}.`;
+    }
+    if (wasRunning) await loadAccounts();
+  }
+  wasRunning = running;
+}
+
+function remaining(t) {
+  if (!startedAt || t.done < 3) return "";
+  const perAccount = (Date.now() - startedAt) / t.done;
+  const minutes = Math.round((perAccount * (t.total - t.done)) / 60000);
+  return minutes > 0 ? ` (environ ${minutes} min restantes)` : "";
+}
+
+boot().catch((error) => { document.body.textContent = `Erreur : ${error.message}`; });
+</script>
+</body>
+</html>
