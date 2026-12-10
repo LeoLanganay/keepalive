@@ -1,0 +1,279 @@
+"""Local HTTP API and page. Served on 127.0.0.1 only, for one user on one machine."""
+
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime
+from importlib.resources import files
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+from keepalive.importer import check_email, parse
+from keepalive.mega import MegaCmd, MegaCmdMissing
+from keepalive.tour import AlreadyRunning, Tour, is_due
+from keepalive.vault import (
+    SCRYPT_N,
+    VAULT_NAME,
+    Account,
+    CorruptVault,
+    Settings,
+    Vault,
+    WrongPassword,
+)
+
+# Every request that changes something must carry this header. A page from another site
+# cannot add a custom header without a CORS preflight, which this server never answers.
+GUARD_HEADER = "x-keepalive"
+MASTER_MIN_LENGTH = 8
+
+
+class Master(BaseModel):
+    master: str
+
+
+class NewAccount(BaseModel):
+    email: str
+    password: str
+    test: bool = False
+
+
+class ImportText(BaseModel):
+    text: str
+
+
+class SettingsIn(BaseModel):
+    due_after_days: int = Field(ge=1, le=365)
+    pause_min: int = Field(ge=0, le=600)
+    pause_max: int = Field(ge=0, le=600)
+
+
+class TourStart(BaseModel):
+    retry_failed: bool = False
+
+
+class Session:
+    """Everything the routes share. Every read or write of the accounts holds self.lock."""
+
+    def __init__(self, home: Path, client):
+        self.path = home / VAULT_NAME
+        self.client = client
+        self.lock = threading.Lock()
+        self.megacmd_busy = threading.Lock()  # one MEGAcmd login at a time, tour or test
+        self.vault: Vault | None = None
+        self.tour: Tour | None = None
+
+    def open(self, vault: Vault) -> None:
+        self.vault = vault
+        self.tour = Tour(vault, self.client, self.lock)
+
+    def require_vault(self) -> Vault:
+        if self.vault is None:
+            raise HTTPException(401, "coffre verrouillé")
+        return self.vault
+
+    def require_idle(self) -> Vault:
+        vault = self.require_vault()
+        if self.tour.running:
+            raise HTTPException(409, "une tournée est en cours")
+        return vault
+
+
+def create_app(
+    home: Path,
+    client=None,
+    on_quit: Callable[[], None] | None = None,
+    kdf_n: int = SCRYPT_N,
+) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    session = Session(home, client or MegaCmd())
+
+    @app.middleware("http")
+    async def require_guard_header(request: Request, call_next):
+        if request.method not in ("GET", "HEAD") and request.headers.get(GUARD_HEADER) != "1":
+            return JSONResponse({"detail": "en-tête manquant"}, status_code=403)
+        return await call_next(request)
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return files("keepalive").joinpath("static/index.html").read_text(encoding="utf-8")
+
+    @app.get("/api/status")
+    def status():
+        return {"vault_exists": session.path.exists(), "unlocked": session.vault is not None}
+
+    @app.post("/api/create")
+    def create(body: Master):
+        if session.path.exists():
+            raise HTTPException(409, "un coffre existe déjà")
+        if len(body.master) < MASTER_MIN_LENGTH:
+            raise HTTPException(422, f"au moins {MASTER_MIN_LENGTH} caractères")
+        session.open(Vault.create(session.path, body.master, n=kdf_n))
+        return {"ok": True}
+
+    @app.post("/api/unlock")
+    def unlock(body: Master):
+        try:
+            session.open(Vault.open(session.path, body.master))
+        except FileNotFoundError:
+            raise HTTPException(404, "aucun coffre") from None
+        except WrongPassword:
+            raise HTTPException(401, "mot de passe maître incorrect") from None
+        except CorruptVault as exc:
+            raise HTTPException(500, str(exc)) from None
+        return {"ok": True}
+
+    @app.get("/api/accounts")
+    def accounts():
+        vault = session.require_vault()
+        now = datetime.now(UTC)
+        with session.lock:
+            days = vault.settings.due_after_days
+            return {
+                "settings": vars(vault.settings),
+                "accounts": [
+                    {
+                        "email": a.email,
+                        "last_ok": a.last_ok,
+                        "last_status": a.last_status,
+                        "last_error": a.last_error,
+                        "due": is_due(a, now, days),
+                    }
+                    for a in vault.accounts
+                ],
+            }
+
+    @app.post("/api/accounts")
+    def add_account(body: NewAccount):
+        vault = session.require_idle()
+        email = body.email.strip()
+        if reason := check_email(email):
+            raise HTTPException(422, reason)
+        if not body.password:
+            raise HTTPException(422, "mot de passe vide")
+        with session.lock:
+            if email.lower() in {a.email.lower() for a in vault.accounts}:
+                raise HTTPException(409, "ce compte existe déjà")
+        account = Account(email, body.password)
+        if body.test:
+            result = _test_login(session, email, body.password)
+            if result.status != "ok":
+                raise HTTPException(422, f"connexion refusée ({result.status}) : {result.message}")
+            account.last_ok = datetime.now(UTC).isoformat(timespec="seconds")
+            account.last_status = "ok"
+        with session.lock:
+            vault.accounts.append(account)
+            vault.save()
+        return {"ok": True}
+
+    @app.delete("/api/accounts/{email}")
+    def delete_account(email: str):
+        vault = session.require_idle()
+        with session.lock:
+            kept = [a for a in vault.accounts if a.email.lower() != email.lower()]
+            if len(kept) == len(vault.accounts):
+                raise HTTPException(404, "compte inconnu")
+            vault.accounts = kept
+            vault.save()
+        return {"ok": True}
+
+    @app.post("/api/import/preview")
+    def import_preview(body: ImportText):
+        preview = _parse(session, body.text)
+        return {
+            "valid": [email for email, _ in preview.valid],
+            "duplicates": preview.duplicates,
+            "rejected": [vars(r) for r in preview.rejected],
+        }
+
+    @app.post("/api/import/commit")
+    def import_commit(body: ImportText):
+        vault = session.require_idle()
+        with session.lock:
+            preview = parse(body.text, {a.email.lower() for a in vault.accounts})
+            vault.accounts.extend(Account(e, p) for e, p in preview.valid)
+            vault.save()
+        return {"added": len(preview.valid)}
+
+    @app.put("/api/settings")
+    def update_settings(body: SettingsIn):
+        vault = session.require_idle()
+        if body.pause_min > body.pause_max:
+            raise HTTPException(422, "pause minimale supérieure à la maximale")
+        with session.lock:
+            vault.settings = Settings(**body.model_dump())
+            vault.save()
+        return {"ok": True}
+
+    @app.get("/api/tour")
+    def tour_state():
+        session.require_vault()
+        return session.tour.snapshot()
+
+    @app.post("/api/tour/start")
+    def tour_start(body: TourStart):
+        session.require_vault()
+        if not session.megacmd_busy.acquire(blocking=False):
+            raise HTTPException(409, "un test de connexion est en cours")
+        try:
+            queued = session.tour.start(body.retry_failed)
+        except AlreadyRunning:
+            raise HTTPException(409, "une tournée est en cours") from None
+        finally:
+            session.megacmd_busy.release()
+        return {"queued": queued}
+
+    @app.post("/api/tour/pause")
+    def tour_pause():
+        session.require_vault()
+        session.tour.pause()
+        return {"ok": True}
+
+    @app.post("/api/tour/resume")
+    def tour_resume():
+        session.require_vault()
+        session.tour.resume()
+        return {"ok": True}
+
+    @app.post("/api/tour/stop")
+    def tour_stop():
+        session.require_vault()
+        session.tour.stop()
+        return {"ok": True}
+
+    @app.post("/api/quit")
+    def quit_app():
+        if session.tour and session.tour.running:
+            session.tour.stop()
+        if on_quit:
+            on_quit()
+        return {"ok": True}
+
+    return app
+
+
+def _parse(session: Session, text: str):
+    vault = session.require_vault()
+    with session.lock:
+        existing = {a.email.lower() for a in vault.accounts}
+    return parse(text, existing)
+
+
+def _test_login(session: Session, email: str, password: str):
+    if not session.megacmd_busy.acquire(blocking=False):
+        raise HTTPException(409, "un test de connexion est déjà en cours")
+    try:
+        if session.tour.running:  # started between require_idle() and the acquire above
+            raise HTTPException(409, "une tournée est en cours")
+        session.client.logout()
+        try:
+            return session.client.login(email, password)
+        finally:
+            session.client.logout()
+    except MegaCmdMissing as exc:
+        raise HTTPException(503, str(exc)) from None
+    finally:
+        session.megacmd_busy.release()
