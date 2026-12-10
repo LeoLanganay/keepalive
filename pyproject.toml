@@ -5,10 +5,21 @@ description = "Keeps free MEGA accounts active by logging into each one on a sch
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.15"
-dependencies = []
+dependencies = [
+    "cryptography==51.0.1",
+    "fastapi==0.167.0",
+    "uvicorn==0.56.0",
+]
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+build = [
+    "pyinstaller==6.22.3",
+]
+dev = [
+    "httpx>=0.29.0",
+    "pytest",
+    "ruff",
+]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
