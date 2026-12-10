@@ -88,3 +88,15 @@ def test_login_reads_the_output_of_a_real_process(tmp_path):
 
     assert result.status == "bad_password"
     assert "incorrect password" in result.message
+
+
+def test_clean_message_drops_megacmd_log_prefixes():
+    raw = "[2026-12-10_20-08-13.611866 cmd ERR Login failed: invalid email or password]\n"
+
+    assert clean_message(raw, "pw") == "Login failed: invalid email or password"
+
+
+def test_real_megacmd_wording_for_a_wrong_password():
+    raw = "[2026-12-10_20-08-13.611866 cmd ERR Login failed: invalid email or password]"
+
+    assert classify(1, raw) == "bad_password"

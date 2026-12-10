@@ -6,6 +6,7 @@ wrappers go through cmd.exe, which rewrites passwords containing ^ & % ! < > | o
 
 import contextlib
 import os
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -55,9 +56,13 @@ def classify(returncode: int, output: str) -> str:
     return "other"
 
 
+# MEGAcmd wraps each line as "[2026-12-10_20-08-13.611866 cmd ERR Login failed: ...]".
+LOG_PREFIX = re.compile(r"\[\d{4}-\d{2}-\d{2}_\S+ cmd \w+ ([^\]]*)\]")
+
+
 def clean_message(output: str, password: str) -> str:
     """Short, single-line message that never contains the password."""
-    text = " ".join(output.split())
+    text = " ".join(LOG_PREFIX.sub(r"\1", output).split())
     if password:
         text = text.replace(password, "***")
     return text[:MESSAGE_LIMIT]
