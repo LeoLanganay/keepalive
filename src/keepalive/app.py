@@ -12,7 +12,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from keepalive.importer import check_email, parse
+from keepalive.importer import check_email, check_password, parse
 from keepalive.mega import MegaCmd, MegaCmdMissing
 from keepalive.tour import AlreadyRunning, Tour, is_due
 from keepalive.vault import (
@@ -37,6 +37,11 @@ class Master(BaseModel):
 
 class NewAccount(BaseModel):
     email: str
+    password: str
+    test: bool = False
+
+
+class NewPassword(BaseModel):
     password: str
     test: bool = False
 
@@ -163,20 +168,37 @@ def create_app(
         email = body.email.strip()
         if reason := check_email(email):
             raise HTTPException(422, reason)
-        if not body.password:
-            raise HTTPException(422, "mot de passe vide")
+        if reason := check_password(body.password):
+            raise HTTPException(422, reason)
         with session.editing() as vault:
             _refuse_duplicate(vault, email)  # fail fast, before a login test of up to 2 min
         account = Account(email, body.password)
         if body.test:
-            result = _test_login(session, email, body.password)
-            if result.status != "ok":
-                raise HTTPException(422, f"connexion refusée ({result.status}) : {result.message}")
+            _require_login(session, email, body.password)
             account.last_ok = datetime.now(UTC).isoformat(timespec="seconds")
             account.last_status = "ok"
         with session.editing() as vault:
             _refuse_duplicate(vault, email)  # another tab may have added it meanwhile
             vault.accounts.append(account)
+            vault.save()
+        return {"ok": True}
+
+    @app.put("/api/accounts/{email}")
+    def change_password(email: str, body: NewPassword):
+        if reason := check_password(body.password):
+            raise HTTPException(422, reason)
+        with session.editing() as vault:
+            _find(vault, email)
+        if body.test:
+            _require_login(session, email, body.password)
+        with session.editing() as vault:
+            account = _find(vault, email)  # may have been deleted during the test
+            account.password = body.password
+            account.last_error = None
+            # A new password puts a refused account back in the normal rounds.
+            account.last_status = "ok" if body.test else None
+            if body.test:
+                account.last_ok = datetime.now(UTC).isoformat(timespec="seconds")
             vault.save()
         return {"ok": True}
 
@@ -261,6 +283,19 @@ def create_app(
         return {"ok": True}
 
     return app
+
+
+def _find(vault: Vault, email: str) -> Account:
+    for account in vault.accounts:
+        if account.email.lower() == email.lower():
+            return account
+    raise HTTPException(404, "compte inconnu")
+
+
+def _require_login(session: Session, email: str, password: str) -> None:
+    result = _test_login(session, email, password)
+    if result.status != "ok":
+        raise HTTPException(422, f"connexion refusée ({result.status}) : {result.message}")
 
 
 def _refuse_duplicate(vault: Vault, email: str) -> None:

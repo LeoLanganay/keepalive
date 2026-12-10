@@ -29,6 +29,16 @@ def check_email(email: str) -> str | None:
     return None
 
 
+def check_password(password: str) -> str | None:
+    """Return why MEGAcmd cannot use the password, or None when it is fine."""
+    if not password:
+        return "mot de passe vide"
+    if password.startswith("-"):
+        # MEGAclient reads a leading dash as options (-T -e -s ...), even without a shell.
+        return "mot de passe commençant par un tiret, refusé par MEGAcmd"
+    return None
+
+
 def parse(text: str, existing: set[str]) -> Preview:
     """existing holds the lowercased emails already in the vault."""
     preview = Preview()
@@ -48,10 +58,8 @@ def parse(text: str, existing: set[str]) -> Preview:
         email = line[: match.start()].strip()
         # The password is kept exactly as typed: a leading or trailing space may be real.
         password = line[match.end() :]
-        if reason := check_email(email):
+        if (reason := check_email(email)) or (reason := check_password(password)):
             preview.rejected.append(Rejected(number, reason))
-        elif not password:
-            preview.rejected.append(Rejected(number, "mot de passe vide"))
         elif email.lower() in seen:
             preview.duplicates.append(email)
         else:

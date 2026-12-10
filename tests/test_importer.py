@@ -60,3 +60,10 @@ def test_lines_damaged_by_a_wrong_encoding_are_rejected():
         (1, "caractères illisibles (encodage)")
     ]
     assert preview.valid == [("b@example.com", "café")]
+
+
+def test_password_starting_with_a_dash_is_rejected():
+    preview = parse("a@example.com:-Test2026", set())
+
+    assert preview.valid == []
+    assert "tiret" in preview.rejected[0].reason

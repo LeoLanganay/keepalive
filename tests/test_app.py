@@ -178,3 +178,35 @@ def test_changes_are_refused_while_a_tour_runs(unlocked):
     assert unlocked.delete("/api/accounts/a@x.com").status_code == 409
     assert unlocked.post("/api/import/commit", json={"text": "d@x.com:pw"}).status_code == 409
     unlocked.post("/api/tour/stop")
+
+
+def test_changing_a_refused_password_puts_the_account_back_in_rounds(unlocked):
+    unlocked.post("/api/import/commit", json={"text": "a@x.com:old"})
+    vault_account = unlocked.get("/api/accounts").json()["accounts"][0]
+    assert vault_account["due"] is True
+
+    response = unlocked.put("/api/accounts/a@x.com", json={"password": "new", "test": True})
+
+    assert response.status_code == 200
+    account = unlocked.get("/api/accounts").json()["accounts"][0]
+    assert account["last_status"] == "ok"
+    assert account["due"] is False
+
+
+def test_change_password_rejects_bad_input_and_unknown_accounts(unlocked):
+    unlocked.post("/api/import/commit", json={"text": "a@x.com:old"})
+
+    assert unlocked.put("/api/accounts/a@x.com", json={"password": "-x"}).status_code == 422
+    assert unlocked.put("/api/accounts/z@x.com", json={"password": "pw"}).status_code == 404
+
+
+def test_failed_test_keeps_the_old_password(make_client, tmp_path):
+    client = make_client(FakeClient("bad_password"))
+    client.post("/api/create", json={"master": "long enough"})
+    client.post("/api/import/commit", json={"text": "a@x.com:old"})
+
+    response = client.put("/api/accounts/a@x.com", json={"password": "new", "test": True})
+
+    assert response.status_code == 422
+    vault = Vault.open(tmp_path / VAULT_NAME, "long enough")
+    assert vault.accounts[0].password == "old"
