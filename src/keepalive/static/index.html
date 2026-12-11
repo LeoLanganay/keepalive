@@ -247,6 +247,12 @@
           <option value="due">À connecter</option>
           <option value="failed">En échec</option>
         </select>
+        <select id="sort" aria-label="Trier les comptes">
+          <option value="added">Ordre d'ajout</option>
+          <option value="added-desc">Derniers ajoutés</option>
+          <option value="alpha">Alphabétique</option>
+          <option value="last-ok">Connexion la plus ancienne</option>
+        </select>
       </div>
       <p class="hint" id="list-count"></p>
       <table>
@@ -459,9 +465,18 @@ function renderRows() {
   const shown = accounts.filter((a) =>
     a.email.toLowerCase().includes(query) &&
     (filter === "all" || (filter === "due" && a.due) || (filter === "failed" && isFailed(a))));
+  sortAccounts(shown, $("sort").value);
   $("list-count").textContent = `${shown.length} compte${shown.length > 1 ? "s" : ""} affiché${shown.length > 1 ? "s" : ""}`;
   const tbody = $("rows");
   tbody.replaceChildren(...(shown.length ? shown.map(accountRow) : [emptyRow()]));
+}
+
+// L'API renvoie les comptes dans l'ordre du coffre, qui est l'ordre d'ajout.
+function sortAccounts(list, mode) {
+  if (mode === "added-desc") list.reverse();
+  else if (mode === "alpha") list.sort((a, b) => a.email.localeCompare(b.email, "fr"));
+  // Jamais connecté (last_ok vide) passe en tête : c'est le plus urgent.
+  else if (mode === "last-ok") list.sort((a, b) => (a.last_ok || "").localeCompare(b.last_ok || ""));
 }
 
 function emptyRow() {
@@ -566,6 +581,11 @@ $("pw-form").addEventListener("submit", async (event) => {
 
 $("search").addEventListener("input", renderRows);
 $("filter").addEventListener("change", renderRows);
+$("sort").value = localStorage.getItem("keepalive-sort") || "added";
+$("sort").addEventListener("change", () => {
+  localStorage.setItem("keepalive-sort", $("sort").value);
+  renderRows();
+});
 
 // Ajout
 $("add-show").addEventListener("click", () => {
