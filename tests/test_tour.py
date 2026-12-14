@@ -1,4 +1,5 @@
 import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -8,6 +9,9 @@ from keepalive.tour import STREAK_LIMIT, AlreadyRunning, Tour
 from keepalive.vault import Account, Vault
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+# Upper bound only: every wait returns as soon as its condition holds, so a generous
+# value costs nothing when the machine is idle and avoids flakes when it is loaded.
+TIMEOUT = 30
 
 
 class FakeClient:
@@ -29,7 +33,7 @@ class FakeClient:
 
 @pytest.fixture
 def vault(tmp_path):
-    v = Vault.create(tmp_path / "t.vault", "master", n=2**10)
+    v = Vault.create(tmp_path / "t.vault", "master", n=2**14)
     v.settings.pause_min = v.settings.pause_max = 0
     return v
 
@@ -149,19 +153,20 @@ def test_background_start_pause_resume(vault):
 
     def hold(email):
         first_login.set()
-        release.wait(2)
+        release.wait(TIMEOUT)
 
     tour = make_tour(vault, FakeClient(on_login=hold))
 
     assert tour.start() == 3
-    assert first_login.wait(2)
+    assert first_login.wait(TIMEOUT)
     tour.pause()
     with pytest.raises(AlreadyRunning):
         tour.start()
     release.set()
     assert tour.snapshot()["state"] == "paused"
     tour.resume()
-    tour._thread.join(2)
+    tour._thread.join(TIMEOUT)
+    assert not tour._thread.is_alive()
 
     assert tour.snapshot()["state"] == "finished"
     assert tour.snapshot()["done"] == 3
@@ -174,11 +179,11 @@ def test_stop_is_visible_while_the_current_login_finishes(vault):
 
     def hold(email):
         in_login.set()
-        release.wait(2)
+        release.wait(TIMEOUT)
 
     tour = make_tour(vault, FakeClient(on_login=hold))
     tour.start()
-    assert in_login.wait(2)
+    assert in_login.wait(TIMEOUT)
 
     tour.stop()
     assert tour.snapshot()["state"] == "stopping"
@@ -186,7 +191,8 @@ def test_stop_is_visible_while_the_current_login_finishes(vault):
         tour.start()
 
     release.set()
-    tour._thread.join(2)
+    tour._thread.join(TIMEOUT)
+    assert not tour._thread.is_alive()
     assert tour.snapshot()["state"] == "finished"
     assert tour.snapshot()["done"] == 1
 
@@ -202,3 +208,119 @@ def test_refused_or_blocked_accounts_are_never_retried_automatically(vault):
 
     assert [a.email for a in tour.select()] == ["net@x.com"]
     assert [a.email for a in tour.select(retry_failed=True)] == ["net@x.com"]
+
+
+def test_tour_keeps_awake_during_loop(vault, monkeypatch):
+    events = []
+
+    @contextmanager
+    def fake_keep_awake():
+        events.append("enter")
+        try:
+            yield
+        finally:
+            events.append("exit")
+
+    monkeypatch.setattr("keepalive.tour.keep_awake", fake_keep_awake)
+    vault.accounts = [Account("a@x.com", "pw"), Account("b@x.com", "pw")]
+    client = FakeClient(on_login=lambda email: events.append(f"login {email}"))
+    tour = make_tour(vault, client)
+
+    tour.run(tour.select())
+
+    assert events == ["enter", "login a@x.com", "login b@x.com", "exit"]
+
+
+@pytest.fixture
+def power_calls(monkeypatch):
+    calls = []
+    monkeypatch.setattr("keepalive.power._windows_setter", lambda: calls.append)
+    return calls
+
+
+AWAKE = 0x80000001
+RELEASED = 0x80000000
+
+
+def test_wakelock_is_released_when_login_raises(vault, power_calls):
+    vault.accounts = [Account("a@x.com", "pw")]
+
+    def explode(email):
+        raise RuntimeError
+
+    tour = make_tour(vault, FakeClient(on_login=explode))
+
+    with pytest.raises(RuntimeError):
+        tour.run(tour.select())
+    assert power_calls == [AWAKE, RELEASED]
+
+
+def test_wakelock_is_released_when_the_round_is_stopped(vault, power_calls):
+    vault.accounts = [Account(f"a{i}@x.com", "pw") for i in range(3)]
+    holder = {}
+    client = FakeClient(on_login=lambda email: holder["tour"].stop())
+    tour = holder["tour"] = make_tour(vault, client)
+
+    tour.run(tour.select())
+
+    assert tour.progress.end_reason == "arrêtée"
+    assert power_calls == [AWAKE, RELEASED]
+
+
+def test_wakelock_is_released_when_megacmd_is_missing(vault, power_calls):
+    vault.accounts = [Account("a@x.com", "pw")]
+
+    def missing(email):
+        raise MegaCmdMissing("introuvable")
+
+    tour = make_tour(vault, FakeClient(on_login=missing))
+
+    tour.run(tour.select())
+
+    assert power_calls == [AWAKE, RELEASED]
+
+
+def test_wakelock_is_released_after_a_failure_streak(vault, power_calls):
+    vault.accounts = [Account(f"a{i}@x.com", "pw") for i in range(STREAK_LIMIT + 2)]
+    tour = make_tour(vault, FakeClient({a.email: "network" for a in vault.accounts}))
+
+    tour.run(tour.select())
+
+    assert power_calls == [AWAKE, RELEASED]
+
+
+def test_each_successive_round_takes_and_releases_its_own_wakelock(vault, power_calls):
+    vault.accounts = [Account("a@x.com", "pw")]
+    tour = make_tour(vault, FakeClient())
+
+    tour.run(tour.select())
+    tour.run([vault.accounts[0]])
+    tour.run([])
+
+    assert power_calls == [AWAKE, RELEASED] * 3
+    assert tour.progress.state == "finished"
+
+
+def test_empty_queue_finishes_and_releases(vault, power_calls):
+    tour = make_tour(vault, FakeClient())
+
+    tour.run([])
+
+    assert tour.progress.end_reason == "terminée"
+    assert power_calls == [AWAKE, RELEASED]
+
+
+def test_wakelock_failure_ends_the_round_with_a_reason_in_the_background_path(vault, monkeypatch):
+    def refuse(flags):
+        raise OSError("denied")
+
+    monkeypatch.setattr("keepalive.power._windows_setter", lambda: refuse)
+    vault.accounts = [Account("a@x.com", "pw")]
+    client = FakeClient()
+    tour = make_tour(vault, client)
+
+    with pytest.raises(OSError):
+        tour._run_guarded(tour.select())
+
+    assert tour.progress.state == "finished"
+    assert client.logins == []

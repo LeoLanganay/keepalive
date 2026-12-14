@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="keepalive-token" content="__KEEPALIVE_TOKEN__">
 <title>keepalive</title>
 <style>
   :root {
@@ -174,6 +175,7 @@
 </head>
 <body>
 <main>
+  <div id="closed" class="error hidden" role="alert">keepalive est fermé. Relancez-le, puis rechargez cette page.</div>
   <header>
     <h1>keepalive</h1>
     <button id="quit" class="hidden" type="button">Quitter</button>
@@ -181,6 +183,13 @@
 
   <!-- Premier lancement ou déverrouillage -->
   <section id="lock" class="lock hidden">
+    <form id="restore-form" class="hidden">
+      <h2>Coffre introuvable</h2>
+      <p class="hint">Le coffre est introuvable, mais une sauvegarde existe. Restaurez-la, puis
+        entrez votre mot de passe maître.</p>
+      <p id="restore-msg" class="error" role="alert"></p>
+      <button class="primary" type="submit">Restaurer la sauvegarde</button>
+    </form>
     <form id="create-form" class="hidden">
       <h2>Créer le coffre</h2>
       <p class="hint">Les comptes seront enregistrés chiffrés sur ce PC. Choisissez un mot de passe
@@ -347,17 +356,40 @@ const STATUS = {
 let accounts = [];
 let polling = null;
 
+const TOKEN = document.querySelector('meta[name="keepalive-token"]').content;
+
+// Raised when the server cannot be reached; other errors keep their own message.
+class Closed extends Error {}
+
+function showClosed() {
+  show("closed", true);
+  clearInterval(polling);
+  polling = null;
+}
+
 async function api(method, path, body) {
-  const response = await fetch(path, {
-    method,
-    headers: { "X-Keepalive": "1", "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: { "X-Keepalive": TOKEN, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    // Network error: keepalive was closed while the page stayed open.
+    showClosed();
+    throw new Closed(error.message);
+  }
   const data = await response.json().catch(() => ({}));
   // Validation errors from FastAPI come as a list of objects, not a sentence.
   const detail = Array.isArray(data.detail) ? data.detail[0]?.msg : data.detail;
   if (!response.ok) throw new Error(detail || `erreur ${response.status}`);
   return data;
+}
+
+// The banner already says the server is gone: a Closed error adds nothing to it.
+function fail(error, report) {
+  if (!(error instanceof Closed)) report(error.message);
 }
 
 function show(id, visible) { $(id).classList.toggle("hidden", !visible); }
@@ -379,20 +411,48 @@ async function boot() {
   const status = await api("GET", "/api/status");
   if (status.unlocked) return openApp();
   show("lock", true);
-  show("create-form", !status.vault_exists);
+  const restorable = !status.vault_exists && status.backup_exists;
+  show("restore-form", restorable);
+  show("create-form", !status.vault_exists && !restorable);
   show("unlock-form", status.vault_exists);
-  (status.vault_exists ? $("master") : $("new-master")).focus();
+  if (restorable) $("restore-form").querySelector("button").focus();
+  else (status.vault_exists ? $("master") : $("new-master")).focus();
 }
+
+$("restore-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("restore-form").querySelector("button");
+  button.disabled = true;
+  try {
+    await api("POST", "/api/restore");
+    $("restore-msg").textContent = "";
+    await boot();
+  } catch (error) {
+    if (error instanceof Closed) return;
+    // The vault came back meanwhile (another tab): show the screen that matches.
+    const already = ["un coffre existe déjà", "le coffre est déjà ouvert"];
+    if (already.includes(error.message)) return boot();
+    say("restore-msg", error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 $("create-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if ($("new-master").value !== $("new-master-2").value) {
     return say("create-msg", "Les deux mots de passe ne sont pas identiques.");
   }
+  const button = $("create-form").querySelector("button");
+  button.disabled = true;
   try {
     await api("POST", "/api/create", { master: $("new-master").value });
     openApp();
-  } catch (error) { say("create-msg", error.message); }
+  } catch (error) {
+    fail(error, (m) => say("create-msg", m));
+  } finally {
+    button.disabled = false;
+  }
 });
 
 $("unlock-form").addEventListener("submit", async (event) => {
@@ -401,6 +461,7 @@ $("unlock-form").addEventListener("submit", async (event) => {
     await api("POST", "/api/unlock", { master: $("master").value });
     openApp();
   } catch (error) {
+    if (error instanceof Closed) return;
     say("unlock-msg", error.message);
     $("master").select();
   }
@@ -416,7 +477,13 @@ async function openApp() {
 
 $("quit").addEventListener("click", async () => {
   if (!confirm("Fermer keepalive ? Une tournée en cours sera arrêtée.")) return;
-  await api("POST", "/api/quit").catch(() => {});
+  try {
+    await api("POST", "/api/quit");
+  } catch (error) {
+    // A closed server is what we asked for; anything else (stale page) must be shown.
+    if (!(error instanceof Closed)) return alert(error.message);
+    show("closed", false);
+  }
   show("app", false);
   show("quit", false);
   show("bye", true);
@@ -541,7 +608,7 @@ function accountRow(account) {
     try {
       await api("DELETE", `/api/accounts/${encodeURIComponent(account.email)}`);
       await loadAccounts();
-    } catch (error) { alert(error.message); }
+    } catch (error) { fail(error, alert); }
   });
   buttons.append(change, remove);
   actions.append(buttons);
@@ -575,7 +642,7 @@ $("pw-form").addEventListener("submit", async (event) => {
     });
     $("pw-dialog").close();
     await loadAccounts();
-  } catch (error) { say("pw-msg", error.message); }
+  } catch (error) { fail(error, (m) => say("pw-msg", m)); }
   $("pw-submit").disabled = false;
 });
 
@@ -609,7 +676,7 @@ $("add-form").addEventListener("submit", async (event) => {
     $("add-password").value = "";
     $("add-email").focus();
     await loadAccounts();
-  } catch (error) { say("add-msg", error.message); }
+  } catch (error) { fail(error, (m) => say("add-msg", m)); }
   $("add-submit").disabled = false;
 });
 
@@ -643,7 +710,7 @@ $("preview").addEventListener("click", async () => {
       return p;
     }));
     show("commit", result.valid.length > 0);
-  } catch (error) { out.textContent = error.message; }
+  } catch (error) { fail(error, (m) => { out.textContent = m; }); }
 });
 
 $("commit").addEventListener("click", async () => {
@@ -654,7 +721,7 @@ $("commit").addEventListener("click", async () => {
     $("import-file").value = "";
     show("commit", false);
     await loadAccounts();
-  } catch (error) { $("preview-out").textContent = error.message; }
+  } catch (error) { fail(error, (m) => { $("preview-out").textContent = m; }); }
 });
 
 // Réglages
@@ -668,26 +735,33 @@ $("settings-form").addEventListener("submit", async (event) => {
     });
     say("settings-msg", "Réglages enregistrés.", true);
     await loadAccounts();
-  } catch (error) { say("settings-msg", error.message); }
+  } catch (error) { fail(error, (m) => say("settings-msg", m)); }
 });
 
 // Tournée
 $("start").addEventListener("click", () => startTour(false));
 $("retry").addEventListener("click", () => startTour(true));
-$("pause").addEventListener("click", () => api("POST", "/api/tour/pause").then(refreshTour));
-$("resume").addEventListener("click", () => api("POST", "/api/tour/resume").then(refreshTour));
+$("pause").addEventListener("click", () => tourAction("pause"));
+$("resume").addEventListener("click", () => tourAction("resume"));
 $("stop").addEventListener("click", () => {
   if (confirm("Arrêter la tournée ? Les comptes déjà faits restent enregistrés.")) {
-    api("POST", "/api/tour/stop").then(refreshTour);
+    tourAction("stop");
   }
 });
+
+async function tourAction(action) {
+  try {
+    await api("POST", `/api/tour/${action}`);
+    await refreshTour();
+  } catch (error) { fail(error, alert); }
+}
 
 async function startTour(retryFailed) {
   try {
     await api("POST", "/api/tour/start", { retry_failed: retryFailed });
     startedAt = Date.now();
     await refreshTour();
-  } catch (error) { alert(error.message); }
+  } catch (error) { fail(error, alert); }
 }
 
 let startedAt = null;
@@ -734,7 +808,9 @@ function remaining(t) {
   return minutes > 0 ? ` (environ ${minutes} min restantes)` : "";
 }
 
-boot().catch((error) => { document.body.textContent = `Erreur : ${error.message}`; });
+boot().catch((error) => {
+  if (!(error instanceof Closed)) document.body.textContent = `Erreur : ${error.message}`;
+});
 </script>
 </body>
 </html>

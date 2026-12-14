@@ -1,6 +1,6 @@
 [project]
 name = "keepalive"
-version = "0.1.0"
+version = "0.2.3"
 description = "Keeps free MEGA accounts active by logging into each one on a schedule, from a small local Windows app."
 readme = "README.md"
 license = "MIT"

@@ -5,10 +5,12 @@ AES-GCM nonce and ciphertext. The key is derived from the master password with s
 """
 
 import base64
+import errno
 import json
 import os
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -19,6 +21,10 @@ FORMAT_VERSION = 1
 SCRYPT_N = 2**17
 VAULT_NAME = "keepalive.vault"
 SWAP_ATTEMPTS = 5
+# scrypt cost accepted when opening: a damaged or hostile file must not make us allocate
+# gigabytes (memory is about 128 * n * r bytes). 2**14 is the floor, 2**20 (1 GiB) the ceiling.
+MIN_N = 2**14
+MAX_N = 2**20
 
 
 class WrongPassword(Exception):
@@ -26,6 +32,10 @@ class WrongPassword(Exception):
 
 
 class CorruptVault(Exception):
+    pass
+
+
+class VaultWriteError(Exception):
     pass
 
 
@@ -64,10 +74,23 @@ class Vault:
     @classmethod
     def open(cls, path: Path, master: str) -> Vault:
         try:
-            stored = json.loads(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raise
+        except OSError as exc:
+            raise CorruptVault(
+                f"impossible de lire {path} : {_reason(exc)}. Un antivirus ou un logiciel de "
+                "sauvegarde bloque peut-être le fichier ; réessayez dans un moment."
+            ) from exc
+        except UnicodeDecodeError as exc:
+            raise CorruptVault(f"fichier du coffre illisible : {path}") from exc
+        try:
+            stored = json.loads(text)
             salt = _b64d(stored["salt"])
             n = stored["n"]
             nonce, ciphertext = _b64d(stored["nonce"]), _b64d(stored["ciphertext"])
+            if not _valid_n(n):
+                raise ValueError(f"invalid n: {n!r}")
         except (ValueError, KeyError, TypeError) as exc:
             raise CorruptVault(f"fichier du coffre illisible : {path}") from exc
         if stored.get("version") != FORMAT_VERSION:
@@ -104,7 +127,36 @@ class Vault:
             "nonce": _b64e(nonce),
             "ciphertext": _b64e(ciphertext),
         }
-        _write_atomic(self.path, json.dumps(stored).encode())
+        try:
+            _write_atomic(self.path, json.dumps(stored).encode())
+        except OSError as exc:
+            raise _write_error(self.path, exc) from exc
+
+
+def backup_path(path: Path) -> Path:
+    return path.with_name(path.name + ".bak")
+
+
+def restore_backup(path: Path) -> None:
+    """Put the .bak back as the vault. The .bak stays in place."""
+    backup = backup_path(path)
+    if path.exists():
+        raise FileExistsError(path)
+    if not backup.exists():
+        raise FileNotFoundError(backup)
+    try:
+        raw = backup.read_bytes()
+    except OSError as exc:
+        raise VaultWriteError(
+            f"impossible de lire la sauvegarde {backup} : {_reason(exc)}. "
+            "Un antivirus ou un logiciel de sauvegarde bloque peut-être le fichier ; "
+            "réessayez dans un moment."
+        ) from exc
+    _parse_header(raw, backup)
+    try:
+        _write_then_swap(path, raw)
+    except OSError as exc:
+        raise _write_error(path, exc) from exc
 
 
 def default_home() -> Path:
@@ -113,6 +165,49 @@ def default_home() -> Path:
     if appdata := os.environ.get("APPDATA"):
         return Path(appdata) / "keepalive"
     return Path.home() / ".keepalive"
+
+
+def _valid_n(n: object) -> bool:
+    # bool is an int subclass: `true` in the file must not pass as n = 1.
+    return (
+        isinstance(n, int) and not isinstance(n, bool) and MIN_N <= n <= MAX_N and n & (n - 1) == 0
+    )
+
+
+def _read_header(path: Path) -> tuple[bytes, int]:
+    """Return (salt, n) of a vault file, or raise CorruptVault."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise CorruptVault(f"fichier du coffre illisible : {path}") from exc
+    return _parse_header(raw, path)
+
+
+def _parse_header(raw: bytes, path: Path) -> tuple[bytes, int]:
+    try:
+        stored = json.loads(raw.decode("utf-8"))
+        salt, n = _b64d(stored["salt"]), stored["n"]
+        _b64d(stored["nonce"]), _b64d(stored["ciphertext"])
+        if not _valid_n(n):
+            raise ValueError(f"invalid n: {n!r}")
+    except (ValueError, KeyError, TypeError) as exc:
+        raise CorruptVault(f"fichier du coffre illisible : {path}") from exc
+    return salt, n
+
+
+def _reason(exc: OSError) -> str:
+    if isinstance(exc, PermissionError):
+        return "accès refusé"
+    if exc.errno == errno.ENOSPC:
+        return "disque plein"
+    return exc.strerror or type(exc).__name__
+
+
+def _write_error(path: Path, exc: OSError) -> VaultWriteError:
+    return VaultWriteError(
+        f"impossible d'enregistrer {path} : {_reason(exc)}. Un antivirus ou un logiciel de "
+        "sauvegarde bloque peut-être le fichier ; réessayez dans un moment."
+    )
 
 
 def _derive(master: str, salt: bytes, n: int) -> bytes:
@@ -135,8 +230,29 @@ def _write_atomic(path: Path, payload: bytes) -> None:
     """Replace path with payload, keeping the previous version as <name>.bak."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        _write_then_swap(path.with_name(path.name + ".bak"), path.read_bytes())
+        backup = backup_path(path)
+        if backup.exists() and not _same_salt(path, backup):
+            _set_aside(backup)
+        _write_then_swap(backup, path.read_bytes())
     _write_then_swap(path, payload)
+
+
+def _same_salt(a: Path, b: Path) -> bool:
+    try:
+        return _read_header(a)[0] == _read_header(b)[0]
+    except CorruptVault:
+        return False
+
+
+def _set_aside(backup: Path) -> None:
+    """Rename a .bak that belongs to another vault, so it is never overwritten."""
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    target = backup.with_name(f"{backup.name}-{stamp}")
+    counter = 1
+    while target.exists():
+        target = backup.with_name(f"{backup.name}-{stamp}-{counter}")
+        counter += 1
+    _swap(backup, target)
 
 
 def _write_then_swap(target: Path, payload: bytes) -> None:
@@ -146,12 +262,16 @@ def _write_then_swap(target: Path, payload: bytes) -> None:
         f.write(payload)
         f.flush()
         os.fsync(f.fileno())
+    _swap(tmp, target)
+
+
+def _swap(source: Path, target: Path) -> None:
     # On Windows an antivirus or the indexer can hold the file for a moment.
     for attempt in range(SWAP_ATTEMPTS):
         try:
-            os.replace(tmp, target)
+            os.replace(source, target)
             return
         except PermissionError:
             if attempt == SWAP_ATTEMPTS - 1:
                 raise
-            time.sleep(0.25 * 2**attempt)  # 0.25 s, 0.5 s, 1 s, 2 s
+            time.sleep(0.25 * 2**attempt)

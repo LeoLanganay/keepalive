@@ -5,6 +5,7 @@ wrappers go through cmd.exe, which rewrites passwords containing ^ & % ! < > | o
 """
 
 import contextlib
+import errno
 import os
 import re
 import subprocess
@@ -68,6 +69,14 @@ def clean_message(output: str, password: str) -> str:
     return text[:MESSAGE_LIMIT]
 
 
+def _reason(exc: OSError) -> str:
+    if isinstance(exc, PermissionError):
+        return "accès refusé"
+    if exc.errno == errno.ENOSPC:
+        return "disque plein"
+    return exc.strerror or type(exc).__name__
+
+
 class MegaCmd:
     def __init__(self, exe: Path | None = None):
         self.exe = exe or default_exe()
@@ -90,14 +99,27 @@ class MegaCmd:
             raise MegaCmdMissing(f"MEGAcmd introuvable : {self.exe}")
         # Output goes to a file, not a pipe: MEGAclient may start MEGAcmdServer, which would
         # inherit a pipe and keep it open, so reading it after a timeout would never end.
-        with tempfile.TemporaryFile() as out:
-            done = subprocess.run(
-                [str(self.exe), *args],
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                timeout=LOGIN_TIMEOUT,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
+        try:
+            out = tempfile.TemporaryFile()  # noqa: SIM115 (closed by the with below)
+        except OSError as exc:
+            raise MegaCmdMissing(
+                f"impossible de créer un fichier temporaire : {_reason(exc)}. "
+                "Libérez de la place ou vérifiez le dossier temporaire."
+            ) from exc
+        with out:
+            try:
+                done = subprocess.run(
+                    [str(self.exe), *args],
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                    timeout=LOGIN_TIMEOUT,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except OSError as exc:
+                raise MegaCmdMissing(
+                    f"impossible de lancer {self.exe} : {_reason(exc)}. "
+                    "Un antivirus le bloque peut-être."
+                ) from exc
             out.seek(0)
             return done.returncode, out.read().decode("utf-8", errors="replace")

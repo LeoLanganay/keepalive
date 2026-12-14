@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from keepalive.mega import LoginResult, MegaCmdMissing
-from keepalive.vault import Account, Vault
+from keepalive.power import keep_awake
+from keepalive.vault import Account, Vault, VaultWriteError
 
 # Consecutive network or unknown failures before giving up: MEGA is probably rate limiting
 # or the connection is down, and insisting would make it worse.
@@ -118,9 +119,10 @@ class Tour:
             with self.lock:
                 self._prepare(len(queue))
         try:
-            self.client.logout()  # a session left open by a crash would block the first login
-            reason = self._loop(queue)
-        except MegaCmdMissing as exc:
+            with keep_awake():
+                self.client.logout()  # a session left open by a crash would block the first login
+                reason = self._loop(queue)
+        except (MegaCmdMissing, VaultWriteError) as exc:
             reason = str(exc)
         with self.lock:
             self.progress.state = "finished"

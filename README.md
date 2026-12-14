@@ -18,23 +18,43 @@ uv sync
 uv run keepalive
 ```
 
-The browser opens on `http://127.0.0.1:8765/`. `--port` picks another port: under WSL in
-mirrored networking mode, Windows and Linux share 127.0.0.1, so a copy running on Windows
-would otherwise answer instead. On Linux, set `LOCALAPPDATA` to a folder containing
-`MEGAcmd/MEGAclient.exe` (any executable that mimics it) to try a login round without a
-real MEGA account.
+The browser opens on `http://127.0.0.1:8765/`. If another program already uses that port,
+keepalive takes the next free one (up to 10 ports) and says so in the console. If it finds
+itself already running, it opens that copy instead of starting a second one. `--port` sets
+the first port to try: under WSL in mirrored networking mode, Windows and Linux share
+127.0.0.1, so a copy running on Windows would otherwise answer instead. On Linux, set
+`LOCALAPPDATA` to a folder containing `MEGAcmd/MEGAclient.exe` (any executable that mimics
+it) to try a login round without a real MEGA account.
 
 ## Using it on Windows
 
 1. Install [MEGAcmd](https://mega.io/cmd) with its official installer.
-2. Download `keepalive.exe` from the latest release and run it. Windows SmartScreen warns
-   about unsigned programs: "More info", then "Run anyway".
-3. On first launch, choose a master password and write it down: without it the vault
+2. Download `keepalive.exe` and `keepalive.exe.sha256` from the latest release, then check
+   the file in PowerShell, from the folder where you saved them:
+
+   ```powershell
+   (Get-FileHash .\keepalive.exe -Algorithm SHA256).Hash
+   Get-Content .\keepalive.exe.sha256
+   ```
+
+   The two hashes must be the same (letter case does not matter). If they differ, delete
+   the download. The checksum comes from the same release, so it catches a corrupted
+   download, not a tampered release. When the repository is public, releases also carry a
+   build provenance attestation: `gh attestation verify keepalive.exe --repo LeoLanganay/keepalive`.
+3. Run `keepalive.exe`. Windows SmartScreen warns about unsigned programs: "More info",
+   then "Run anyway".
+4. On first launch, choose a master password and write it down: without it the vault
    cannot be opened, and there is no recovery.
-4. "Importer" tab: pick the old `comptes.txt` (or paste lines copied from a spreadsheet),
-   check the preview, import. The text file can then be deleted.
-5. "Lancer la tournée" logs into every account not seen for 30 days, with a random pause
-   of 10 to 30 seconds between two accounts. Keep the black console window open meanwhile.
+5. "Importer" tab: pick the old `comptes.txt`, or paste lines copied from a spreadsheet or
+   from an Excel CSV export (`;`, `,` or tab separated, quoted passwords accepted), check the
+   preview, import. The text file can then be deleted.
+6. "Lancer la tournée" logs into every account not seen for 30 days, with a random pause
+   of 10 to 30 seconds between two accounts. Windows stays awake during the round (the
+   screen may still turn off), also while the round is paused. Keep the black console window
+   open meanwhile. If keepalive cannot start, the console stays open with the reason until
+   you press Enter.
+7. If the console window is closed, the page shows "keepalive est fermé": start the program
+   again, then reload the page.
 
 ## Backup and restore
 
@@ -56,10 +76,17 @@ To restore, on the same PC or a new one:
 3. Start `keepalive.exe`. It offers to open the vault instead of creating one: enter the
    master password.
 
-`keepalive.vault.bak` is the version before the last save. If the vault is damaged, the
-app says "fichier du coffre illisible", or refuses a master password known to be right
-(encryption cannot tell a damaged file from a wrong password). Then close the app, rename
-`keepalive.vault.bak` to `keepalive.vault` and start again: at most the last change is lost.
+`keepalive.vault.bak` is the version before the last save. If the vault file is missing
+but the backup exists, the app does not offer to create a new vault: it shows "Restaurer la
+sauvegarde". One click puts the backup back, then the usual unlock form asks for the master
+password. At most the last change is lost.
+
+If the backup itself is damaged, the app restores nothing and creates nothing, so the
+last good copy is not overwritten. Contact the person who installed keepalive.
+
+If the vault is present but damaged, the app says "fichier du coffre illisible", or refuses
+a master password known to be right (encryption cannot tell a damaged file from a wrong
+password). Close the app, rename `keepalive.vault.bak` to `keepalive.vault` and start again.
 
 ## Stack and choices
 
@@ -67,10 +94,11 @@ app says "fichier du coffre illisible", or refuses a master password known to be
 |---|---|
 | Python 3.15, uv | Same language as the original script, versions pinned in `uv.lock`. |
 | FastAPI + one HTML page | A browser is the interface a non-technical user already knows. No front-end build: the page is plain HTML, CSS and JavaScript. |
-| `127.0.0.1` only | Nothing is exposed on the network. The `Host` header is checked against DNS rebinding, and every state-changing request needs an `X-Keepalive` header, which a foreign page cannot send without a CORS preflight. |
+| `127.0.0.1` only | Nothing is exposed on the network. The `Host` header is checked against DNS rebinding, and every state-changing request needs an `X-Keepalive` header carrying a token drawn at each start and served with the page. It rejects pages left open from an earlier start and, with the CORS preflight the server never answers, pages from other sites. It does not protect against a program running on the same PC, which can read the page and the token. Responses forbid framing. |
 | scrypt + AES-GCM (`cryptography`) | The key is derived from the master password, the clear header is authenticated as associated data, a new nonce is drawn on every save, and writes are atomic. |
 | `MEGAclient.exe` called without a shell | The `mega-*.bat` wrappers go through `cmd.exe`, which rewrites passwords containing `^ & % ! < > \|` or quotes. An argument list reaches MEGAcmd untouched. |
-| PyInstaller, built in CI | One `keepalive.exe`, built and smoke tested on `windows-latest`, attached to a release on each `v*` tag. |
+| PyInstaller, built in CI | One `keepalive.exe`, built and smoke tested on `windows-latest`, attached to a release on each `v*` tag with its SHA-256 file. |
+| `SetThreadExecutionState` | The round holds the system awake only while it runs, so Windows does not sleep in the middle of it. The screen can still turn off. |
 
 ## Architecture
 
